@@ -28,6 +28,7 @@ public final class LoaderContext implements AutoCloseable {
     private final LoaderProvider loaderProvider;
     private final PluginManager pluginManager;
     private final AtomicBoolean closed = new AtomicBoolean();
+    private boolean pluginsStopped;
 
     /**
      * Constructs a new loader context.
@@ -120,25 +121,32 @@ public final class LoaderContext implements AutoCloseable {
     }
 
     /**
-     * Shuts down loaded plugins and closes the flat classloader.
-     * <p>
-     * This method is idempotent and safe to call from both a try-with-resources block and a JVM shutdown hook.
-     * Game main methods usually block until exit, so closing after {@link #launch(String[])} returns is safe.
-     * Non-fatal failures are logged and do not prevent loader-owned services from being unregistered. Fatal failures
-     * are rethrown immediately.
+     * Stops plugins once without releasing the game provider, output streams or classloader.
+     * Other JVM shutdown hooks can still resolve game classes and write their final diagnostics.
      */
-    @Override
-    public void close() {
-        if (!closed.compareAndSet(false, true)) {
+    public synchronized void stopPlugins() {
+        if (pluginsStopped) {
             return;
         }
-
+        pluginsStopped = true;
         try {
             pluginManager.close();
         } catch (Throwable throwable) {
             FatalErrors.rethrowIfFatal(throwable);
             LOGGER.error("Failed to close plugin manager", throwable);
         }
+    }
+
+    /**
+     * Stops plugins and releases the game runtime after the launch has ended.
+     * Repeated calls have no effect. Non-fatal cleanup failures are logged.
+     */
+    @Override
+    public void close() {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        stopPlugins();
 
         try {
             gameProvider.close();
