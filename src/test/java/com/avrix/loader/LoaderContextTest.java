@@ -8,6 +8,7 @@ import com.avrix.plugins.PluginManager;
 import com.avrix.api.GameProvider;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import test.game.PlainGameService;
 
 import java.net.URL;
 import java.nio.file.Path;
@@ -105,6 +106,22 @@ class LoaderContextTest {
     }
 
     @Test
+    @DisplayName("A game shutdown hook can still load a new game class after plugins stop")
+    void shouldKeepGameRuntimeAvailableDuringJvmShutdown() throws Exception {
+        URL gameClasses = PlainGameService.class.getProtectionDomain().getCodeSource().getLocation();
+        RecordingGameProvider provider = new RecordingGameProvider();
+        RecordingPluginManager plugins = new RecordingPluginManager();
+        try (KnotClassLoader loader = new KnotClassLoader(new URL[]{gameClasses}, ClassLoader.getPlatformClassLoader());
+                LoaderContext context = new LoaderContext(loader, provider, null, plugins)) {
+            context.stopPlugins();
+            assertThat(plugins.closed).isTrue();
+            assertThat(provider.closed).isFalse();
+            assertThat(loader.loadClass(PlainGameService.class.getName()).getClassLoader()).isSameAs(loader);
+        }
+        assertThat(provider.closed).isTrue();
+    }
+
+    @Test
     @DisplayName("Should close plugins and classloader idempotently")
     void shouldCloseResourcesIdempotently() throws Exception {
         try (KnotClassLoader classLoader = newClassLoader()) {
@@ -149,12 +166,21 @@ class LoaderContextTest {
      */
     private static final class RecordingGameProvider implements GameProvider {
         private boolean streamsRedirected;
+        private boolean closed;
         private boolean beforeLaunchCalled;
         private boolean afterLaunchCalled;
         private boolean failLaunch;
         private RuntimeException launchFailure;
         private Throwable afterLaunchFailure;
         private String[] launchArgs = new String[0];
+
+        /**
+         * Records when the game runtime is released.
+         */
+        @Override
+        public void close() {
+            closed = true;
+        }
 
         /** {@inheritDoc} */
         @Override

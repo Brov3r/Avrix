@@ -70,9 +70,10 @@ public final class Main {
             );
 
             LoaderContext context = LoaderFactory.create(config, gameLaunchArgs);
+            Thread shutdownHook = new Thread(context::stopPlugins, "avrix-shutdown");
 
             try {
-                Runtime.getRuntime().addShutdownHook(new Thread(context::close, "avrix-shutdown"));
+                Runtime.getRuntime().addShutdownHook(shutdownHook);
 
                 if (!config.redirectSystemStreams()) {
                     logger.info(
@@ -96,7 +97,7 @@ public final class Main {
 
                 context.launch(gameLaunchArgs);
             } finally {
-                context.close();
+                closeAfterLaunch(context, shutdownHook);
             }
 
         } catch (Throwable throwable) {
@@ -104,6 +105,16 @@ public final class Main {
             logger.error("A fatal error occurred during the application launch phase!", throwable);
             System.exit(1);
         }
+    }
+
+    private static void closeAfterLaunch(LoaderContext context, Thread shutdownHook) {
+        try {
+            Runtime.getRuntime().removeShutdownHook(shutdownHook);
+        } catch (IllegalStateException shuttingDown) {
+            // Game shutdown hooks may still need the provider, streams and classpath.
+            return;
+        }
+        context.close();
     }
 
     /**
