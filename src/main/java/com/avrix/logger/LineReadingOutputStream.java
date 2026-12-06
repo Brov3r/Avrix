@@ -22,6 +22,7 @@ public final class LineReadingOutputStream extends OutputStream {
     private static final byte CR = '\r';
     private static final byte LF = '\n';
     private static final int INITIAL_CAPACITY = 256;
+    private static final int MAX_RETAINED_CAPACITY = 1024 * 1024;
 
     private final ReentrantLock lock = new ReentrantLock();
     private final Consumer<String> lineConsumer;
@@ -251,6 +252,9 @@ public final class LineReadingOutputStream extends OutputStream {
         }
         String line = new String(buf, 0, count, charset);
         count = 0;
+        if (buf.length > MAX_RETAINED_CAPACITY) {
+            buf = new byte[INITIAL_CAPACITY];
+        }
         return line;
     }
 }
