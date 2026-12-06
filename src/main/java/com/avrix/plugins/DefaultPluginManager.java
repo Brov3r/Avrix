@@ -393,6 +393,11 @@ public class DefaultPluginManager implements PluginManager {
                 continue;
             }
 
+            if (plugins.containsKey(meta.id())) {
+                loadResults.add(PluginLoadResult.loaded(meta.id()));
+                continue;
+            }
+
             if (skipUnavailableDependencies(meta, attachedPlugins, "attached")) {
                 continue;
             }
@@ -476,7 +481,7 @@ public class DefaultPluginManager implements PluginManager {
                     if (skipUnavailableDependencies(container.metadata(), plugins.keySet(), "loaded")) {
                         continue;
                     }
-                    if (startPlugin(container)) {
+                    if (startPlugin(container) || plugins.containsKey(pluginId)) {
                         loadResults.add(PluginLoadResult.loaded(pluginId));
                     }
                 }

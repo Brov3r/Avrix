@@ -174,7 +174,9 @@ class DefaultPluginManagerBranchesTest {
         createPluginJar(pluginsDirectory.resolve("already-loaded.jar"), "already-loaded");
         manager.loadPlugins();
 
-        assertThat(manager.getLoadResults()).isEmpty();
+        assertThat(manager.getLoadResults())
+                .extracting(PluginLoadResult::pluginId, PluginLoadResult::status)
+                .containsExactly(tuple("already-loaded", PluginLoadStatus.LOADED));
         assertThat(manager.getPlugins().get("already-loaded").getPluginFile())
                 .contains(directJar.toFile());
     }
