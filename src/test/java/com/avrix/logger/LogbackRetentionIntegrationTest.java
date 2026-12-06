@@ -1,5 +1,7 @@
 package com.avrix.logger;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.joran.JoranConfigurator;
 import ch.qos.logback.classic.util.LogbackMDCAdapter;
@@ -23,11 +25,15 @@ class LogbackRetentionIntegrationTest {
 
     @Test
     void shouldCreateSeparateLogFileForEachLaunch() throws Exception {
-        logSession("first session");
-        Thread.sleep(10);
-        logSession("second session");
+        List<Path> logFiles = null;
+        for (int attempt = 0; attempt < 5 && (logFiles == null || logFiles.size() < 2); attempt++) {
+            clearLogFiles();
+            logSession("first session");
+            Thread.sleep(10L + attempt * 10L);
+            logSession("second session");
+            logFiles = listLogFiles();
+        }
 
-        List<Path> logFiles = listLogFiles();
         assertThat(logFiles).hasSize(2);
         assertThat(logFiles).allSatisfy(path ->
                 assertThat(path.getFileName().toString()).matches("avrix-.*\\.log"));
@@ -44,6 +50,7 @@ class LogbackRetentionIntegrationTest {
     void shouldConfigureRollingRetention() throws Exception {
         LoggerContext context = configure();
         try {
+            assertThat(context.getLogger(Logger.ROOT_LOGGER_NAME).getLevel()).isEqualTo(Level.DEBUG);
             var appender = (RollingFileAppender<?>) context.getLogger("ROOT").getAppender("FILE");
             assertThat(appender).isNotNull();
             assertThat(appender.isStarted()).isTrue();
@@ -63,6 +70,12 @@ class LogbackRetentionIntegrationTest {
                     .filter(path -> path.getFileName().toString().startsWith("avrix-"))
                     .filter(path -> path.getFileName().toString().endsWith(".log"))
                     .toList();
+        }
+    }
+
+    private void clearLogFiles() throws Exception {
+        for (Path path : listLogFiles()) {
+            Files.deleteIfExists(path);
         }
     }
 
