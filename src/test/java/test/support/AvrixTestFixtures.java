@@ -244,7 +244,7 @@ public final class AvrixTestFixtures {
 
         @Override
         public String getVersion() {
-            return "2.6.1";
+            return Constants.LOADER_VERSION;
         }
 
         @Override
