@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 import java.net.URLConnection;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -59,6 +61,9 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
 
     /**
      * Obtains raw bytecode using the flat classloader's parent-delegation policy.
+     * <p>
+     * Cached entries are reused while their source remains the first matching resource on the current classpath.
+     * Adding an unrelated classpath entry therefore keeps existing entries instead of discarding the whole cache.
      *
      * @param name the fully qualified binary name of the class
      * @return the raw bytecode array
@@ -73,46 +78,25 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
             throw new ClassNotFoundException("No active class loader for: " + name);
         }
         CacheSnapshot snapshot = snapshotFor(classLoader);
-
-        byte[] cached = snapshot.classes().get(name);
-        if (cached != null) {
-            return cached;
-        }
-
         String resourcePath = name.replace('.', '/').concat(".class");
+        long classpathVersion = classLoader.getClasspathVersion();
 
-        boolean parentFirst = classLoader.delegatesToParent(name);
-        ClassLoader parent = classLoader.getParent();
-        byte[] bytes = parentFirst ? readResourceBytes(parent, resourcePath) : null;
-        if (bytes == null) {
-            URL localResource = classLoader.findIndexedResource(resourcePath);
-            if (localResource == null) {
-                localResource = classLoader.findResource(resourcePath);
+        CachedClass cached = snapshot.classes().get(name);
+        if (cached != null) {
+            if (cached.classpathVersion() == classpathVersion) {
+                return cached.bytes();
             }
-            bytes = readResourceBytes(localResource);
-        }
-        if (bytes == null && !parentFirst) {
-            bytes = readResourceBytes(parent, resourcePath);
-        }
-        if (bytes != null) {
-            snapshot.classes().put(name, bytes);
-            return bytes;
-        }
-
-        bytes = readResourceBytes(PLATFORM_CLASS_LOADER, resourcePath);
-        if (bytes != null) {
-            snapshot.classes().put(name, bytes);
-            return bytes;
-        }
-
-        try (InputStream is = ClassLoader.getSystemResourceAsStream(resourcePath)) {
-            if (is != null) {
-                byte[] systemBytes = is.readAllBytes();
-                snapshot.classes().put(name, systemBytes);
-                return systemBytes;
+            URL currentSource = resolveSource(classLoader, name, resourcePath);
+            if (currentSource != null && sameResource(currentSource, cached.source())) {
+                snapshot.classes().put(name, new CachedClass(currentSource, cached.bytes(), classpathVersion));
+                return cached.bytes();
             }
-        } catch (IOException e) {
-            LOGGER.trace("Failed to read system resource for class: [{}]", name, e);
+        }
+
+        ResolvedResource resolved = resolveResource(classLoader, name, resourcePath);
+        if (resolved != null) {
+            snapshot.classes().put(name, new CachedClass(resolved.source(), resolved.bytes(), classpathVersion));
+            return resolved.bytes();
         }
 
         throw new ClassNotFoundException("Bytecode not found for class: " + name);
@@ -170,12 +154,11 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
     /**
      * Returns the cache snapshot for the supplied loader and classpath generation.
      *
-     * <p>A snapshot owns a private map, so a lookup can neither observe nor pollute the cache of another
-     * generation. An in-flight read that finishes after a loader or classpath change only writes to its own
-     * retired snapshot.
+     * <p>A snapshot owns a private map. The map is retained while the loader stays the same, so a classpath change
+     * does not discard unrelated entries. Cache hits validate the source URL recorded for the entry.
      *
      * @param classLoader loader used for the upcoming lookup
-     * @return snapshot binding the loader, its classpath version, and the cache map for that generation
+     * @return snapshot binding the loader, its classpath version, and the cache map for that loader
      */
     private CacheSnapshot snapshotFor(KnotClassLoader classLoader) {
         long classpathVersion = classLoader.getClasspathVersion();
@@ -183,11 +166,16 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
         if (snapshot.classLoader() == classLoader && snapshot.classpathVersion() == classpathVersion) {
             return snapshot;
         }
+
         synchronized (this) {
-            classpathVersion = classLoader.getClasspathVersion();
             snapshot = currentSnapshot;
-            if (snapshot.classLoader() == classLoader && snapshot.classpathVersion() == classpathVersion) {
-                return snapshot;
+            if (snapshot.classLoader() == classLoader) {
+                if (snapshot.classpathVersion() == classpathVersion) {
+                    return snapshot;
+                }
+                CacheSnapshot refreshed = new CacheSnapshot(classLoader, classpathVersion, snapshot.classes());
+                currentSnapshot = refreshed;
+                return refreshed;
             }
             CacheSnapshot refreshed = new CacheSnapshot(classLoader, classpathVersion, new ConcurrentHashMap<>());
             currentSnapshot = refreshed;
@@ -196,23 +184,111 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
     }
 
     /**
-     * Reads bytecode from the specified {@link ClassLoader} without creating persistent file locks.
+     * Resolves the first source URL for a class according to the active delegation policy.
      *
-     * @param loader       the class loader to query
-     * @param resourcePath the relative resource path
-     * @return raw byte array, or {@code null} if not found
+     * @param classLoader  loader used for the lookup
+     * @param name         binary class name
+     * @param resourcePath class resource path
+     * @return first matching source URL, or {@code null} when no source exists
      */
-    private byte[] readResourceBytes(ClassLoader loader, String resourcePath) {
+    private static URL resolveSource(KnotClassLoader classLoader, String name, String resourcePath) {
+        for (URL source : candidateSources(classLoader, name, resourcePath)) {
+            return source;
+        }
+        return null;
+    }
+
+    /**
+     * Resolves the first readable class resource according to the active delegation policy.
+     *
+     * @param classLoader  loader used for the lookup
+     * @param name         binary class name
+     * @param resourcePath class resource path
+     * @return readable resource and its bytes, or {@code null} when no readable resource exists
+     */
+    private ResolvedResource resolveResource(KnotClassLoader classLoader, String name, String resourcePath) {
+        for (URL source : candidateSources(classLoader, name, resourcePath)) {
+            byte[] bytes = readResourceBytes(source);
+            if (bytes != null) {
+                return new ResolvedResource(source, bytes);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Builds the ordered candidate sources for a class lookup.
+     *
+     * @param classLoader  loader used for the lookup
+     * @param name         binary class name
+     * @param resourcePath class resource path
+     * @return ordered source candidates without duplicates
+     */
+    private static List<URL> candidateSources(KnotClassLoader classLoader, String name, String resourcePath) {
+        List<URL> sources = new ArrayList<>(5);
+        ClassLoader parent = classLoader.getParent();
+        if (classLoader.delegatesToParent(name)) {
+            addSource(sources, resourceUrl(parent, resourcePath));
+        }
+        addSource(sources, localResourceUrl(classLoader, resourcePath));
+        addSource(sources, resourceUrl(parent, resourcePath));
+        addSource(sources, resourceUrl(PLATFORM_CLASS_LOADER, resourcePath));
+        addSource(sources, ClassLoader.getSystemResource(resourcePath));
+        return sources;
+    }
+
+    /**
+     * Resolves a local resource through the class index before scanning non-indexed entries.
+     *
+     * @param classLoader  flat class loader
+     * @param resourcePath class resource path
+     * @return local resource URL, or {@code null}
+     */
+    private static URL localResourceUrl(KnotClassLoader classLoader, String resourcePath) {
+        URL localResource = classLoader.findIndexedResource(resourcePath);
+        return localResource != null ? localResource : classLoader.findResource(resourcePath);
+    }
+
+    /**
+     * Adds a non-null source without duplicating an earlier candidate.
+     *
+     * @param sources ordered source list
+     * @param source  candidate source
+     */
+    private static void addSource(List<URL> sources, URL source) {
+        if (source != null && !sources.contains(source)) {
+            sources.add(source);
+        }
+    }
+
+    /**
+     * Resolves a class resource URL from a class loader without propagating lookup failures.
+     *
+     * @param loader       loader to query, or {@code null}
+     * @param resourcePath class resource path
+     * @return resource URL, or {@code null}
+     */
+    private static URL resourceUrl(ClassLoader loader, String resourcePath) {
         if (loader == null) {
             return null;
         }
-
         try {
-            return readResourceBytes(loader.getResource(resourcePath));
-        } catch (Exception e) {
-            LOGGER.trace("Unable to read resource [{}] from loader [{}]", resourcePath, loader, e);
+            return loader.getResource(resourcePath);
+        } catch (RuntimeException e) {
+            LOGGER.trace("Unable to resolve resource [{}] from loader [{}]", resourcePath, loader, e);
+            return null;
         }
-        return null;
+    }
+
+    /**
+     * Compares two resource URLs by their external form.
+     *
+     * @param first  first URL
+     * @param second second URL
+     * @return {@code true} when both URLs identify the same resource
+     */
+    private static boolean sameResource(URL first, URL second) {
+        return first != null && second != null && first.toExternalForm().equals(second.toExternalForm());
     }
 
     /**
@@ -239,16 +315,35 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
     }
 
     /**
-     * Immutable cache generation owned by a single loader and classpath version.
+     * Immutable cache generation owned by a single loader.
      *
      * @param classLoader      loader the cache belongs to
-     * @param classpathVersion classpath version the cache is valid for
-     * @param classes          bytecode cache used exclusively by this generation
+     * @param classpathVersion classpath version observed when the snapshot was created
+     * @param classes          bytecode cache shared by all generations of the same loader
      */
     private record CacheSnapshot(
             KnotClassLoader classLoader,
             long classpathVersion,
-            ConcurrentHashMap<String, byte[]> classes
+            ConcurrentHashMap<String, CachedClass> classes
     ) {
+    }
+
+    /**
+     * Cached bytecode together with the source URL and classpath version that produced it.
+     *
+     * @param source           resource URL used to read the bytes
+     * @param bytes            raw class bytes
+     * @param classpathVersion classpath version at cache time
+     */
+    private record CachedClass(URL source, byte[] bytes, long classpathVersion) {
+    }
+
+    /**
+     * Readable class resource and its bytes.
+     *
+     * @param source resource URL
+     * @param bytes  raw class bytes
+     */
+    private record ResolvedResource(URL source, byte[] bytes) {
     }
 }
