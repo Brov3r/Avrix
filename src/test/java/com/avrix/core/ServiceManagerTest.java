@@ -158,7 +158,7 @@ class ServiceManagerTest {
         }
 
         @Test
-        @DisplayName("Should return all registered types as unmodifiable set")
+        @DisplayName("Should return an immutable snapshot of registered types")
         void shouldReturnRegisteredTypes() {
             ServiceManager.register(DummyService.class, new DummyServiceImpl());
             ServiceManager.register(AnotherService.class, new AnotherServiceImpl());
@@ -168,6 +168,11 @@ class ServiceManagerTest {
             assertThat(types).containsExactlyInAnyOrder(DummyService.class, AnotherService.class);
             assertThatThrownBy(() -> types.add(UnrelatedClass.class))
                     .isInstanceOf(UnsupportedOperationException.class);
+
+            ServiceManager.register(UnrelatedClass.class, new UnrelatedClass());
+
+            assertThat(types).doesNotContain(UnrelatedClass.class);
+            assertThat(ServiceManager.getRegisteredTypes()).contains(UnrelatedClass.class);
         }
 
         @Test
