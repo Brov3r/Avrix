@@ -106,29 +106,60 @@ public final class ApprovalFormatting {
             }
 
             StringBuilder current = new StringBuilder();
+            int currentWidth = 0;
             for (String word : paragraph.split(" ")) {
-                String candidate = current.length() == 0 ? word : current + " " + word;
-                if (metrics.stringWidth(candidate) <= maxWidth) {
-                    current.setLength(0);
-                    current.append(candidate);
+                int wordWidth = metrics.stringWidth(word);
+                int spaceWidth = current.length() == 0 ? 0 : metrics.charWidth(' ');
+                if (currentWidth + spaceWidth + wordWidth <= maxWidth) {
+                    if (current.length() > 0) {
+                        current.append(' ');
+                        currentWidth += spaceWidth;
+                    }
+                    current.append(word);
+                    currentWidth += wordWidth;
                     continue;
                 }
 
                 if (current.length() > 0) {
                     result.add(current.toString());
                     current.setLength(0);
+                    currentWidth = 0;
                 }
 
-                String remaining = word;
-                while (metrics.stringWidth(remaining) > maxWidth && remaining.length() > 1) {
-                    int split = remaining.length();
-                    while (split > 1 && metrics.stringWidth(remaining.substring(0, split)) > maxWidth) {
-                        split--;
-                    }
-                    result.add(remaining.substring(0, split));
-                    remaining = remaining.substring(split);
+                if (wordWidth <= maxWidth) {
+                    current.append(word);
+                    currentWidth = wordWidth;
+                    continue;
                 }
-                current.append(remaining);
+
+                int wordStart = 0;
+                while (wordStart < word.length()) {
+                    int wordEnd = wordStart;
+                    int chunkWidth = 0;
+                    while (wordEnd < word.length()) {
+                        int codePoint = word.codePointAt(wordEnd);
+                        int codePointWidth = metrics.charWidth(codePoint);
+                        if (chunkWidth + codePointWidth > maxWidth && wordEnd > wordStart) {
+                            break;
+                        }
+                        chunkWidth += codePointWidth;
+                        wordEnd += Character.charCount(codePoint);
+                    }
+                    if (wordEnd == wordStart) {
+                        int codePoint = word.codePointAt(wordStart);
+                        wordEnd = wordStart + Character.charCount(codePoint);
+                        chunkWidth = metrics.charWidth(codePoint);
+                    }
+
+                    if (wordEnd < word.length()) {
+                        result.add(word.substring(wordStart, wordEnd));
+                        wordStart = wordEnd;
+                    } else {
+                        current.append(word, wordStart, wordEnd);
+                        currentWidth = chunkWidth;
+                        wordStart = wordEnd;
+                    }
+                }
             }
 
             if (current.length() > 0) {
@@ -151,9 +182,17 @@ public final class ApprovalFormatting {
             return text;
         }
         String suffix = "…";
-        int end = text.length();
-        while (end > 0 && metrics.stringWidth(text.substring(0, end) + suffix) > maxWidth) {
-            end--;
+        int suffixWidth = metrics.stringWidth(suffix);
+        int width = 0;
+        int end = 0;
+        while (end < text.length()) {
+            int codePoint = text.codePointAt(end);
+            int codePointWidth = metrics.charWidth(codePoint);
+            if (width + codePointWidth + suffixWidth > maxWidth) {
+                break;
+            }
+            width += codePointWidth;
+            end += Character.charCount(codePoint);
         }
         return text.substring(0, end) + suffix;
     }
