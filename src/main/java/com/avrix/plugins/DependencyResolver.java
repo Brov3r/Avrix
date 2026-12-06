@@ -335,7 +335,7 @@ public final class DependencyResolver {
                 return resolve(remaining);
             } catch (ResolutionFailure failure) {
                 boolean removed = remaining.removeIf(meta -> {
-                    if (!failure.pluginIds.contains(meta.id()) || corePlugins.stream().anyMatch(core -> core == meta)) {
+                    if (!failure.pluginIds.contains(meta.id()) || corePlugins.contains(meta)) {
                         return false;
                     }
                     failures.accept(PluginLoadResult.failed(meta.id(), failure));
