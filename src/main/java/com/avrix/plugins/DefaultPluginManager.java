@@ -232,7 +232,7 @@ public class DefaultPluginManager implements PluginManager {
             return;
         }
 
-        CandidateSet candidateSet = new CandidateSet();
+        CandidateSet candidateSet = new CandidateSet(config.strict());
         List<PendingCandidate> pendingCandidates = new ArrayList<>();
 
         for (ParsedPlugin parsedPlugin : parsePluginMetadata(pluginArchives, disabledPlugins)) {
@@ -310,7 +310,9 @@ public class DefaultPluginManager implements PluginManager {
             if (contentHash != null) {
                 approvedHashes.put(archiveHashKey(pluginFile.toPath()), contentHash);
             }
-            candidateSet.add(parsedPlugin, archive);
+            if (!candidateSet.add(parsedPlugin, archive)) {
+                loadResults.add(PluginLoadResult.skipped(metadata.id(), "Duplicate plugin identifier"));
+            }
         }
 
         try {
@@ -349,7 +351,9 @@ public class DefaultPluginManager implements PluginManager {
                 if (currentHash != null) {
                     approvedHashes.put(archiveHashKey(pluginFile.toPath()), currentHash);
                 }
-                candidateSet.add(parsedPlugin, archive);
+                if (!candidateSet.add(parsedPlugin, archive)) {
+                    loadResults.add(PluginLoadResult.skipped(metadata.id(), "Duplicate plugin identifier"));
+                }
             } else {
                 String reason = approvalStatus == PluginApprovalGate.Status.PENDING
                         ? "Pending approval"
@@ -631,6 +635,7 @@ public class DefaultPluginManager implements PluginManager {
      * appended after {@link PluginApprovalGate#flushPending()} without duplicating that logic.
      */
     private static final class CandidateSet {
+        private final boolean strict;
         private final List<Metadata> candidates = new ArrayList<>();
         private final Map<String, File> files = new HashMap<>();
         private final Map<String, Boolean> trusted = new HashMap<>();
@@ -639,12 +644,25 @@ public class DefaultPluginManager implements PluginManager {
         private final Map<String, Boolean> iconPresent = new HashMap<>();
 
         /**
-         * Adds an approved archive using the existing duplicate selection rules.
+         * Creates a candidate set for the active load mode.
+         *
+         * @param strict whether duplicate identifiers must abort plugin resolution
+         */
+        private CandidateSet(boolean strict) {
+            this.strict = strict;
+        }
+
+        /**
+         * Adds an approved archive using deterministic duplicate selection rules.
+         * <p>
+         * Strict mode keeps both same-trust candidates so the resolver can report the duplicate. Lenient mode keeps
+         * the first archive and reports the later archive as skipped by returning {@code false}.
          *
          * @param parsedPlugin parsed archive data
          * @param archive      approved archive descriptor
+         * @return {@code true} when the archive was added to the candidate set
          */
-        private void add(ParsedPlugin parsedPlugin, PluginArchive archive) {
+        private boolean add(ParsedPlugin parsedPlugin, PluginArchive archive) {
             Metadata metadata = parsedPlugin.metadata();
             File pluginFile = archive.file();
             String pluginId = metadata.id();
@@ -666,15 +684,25 @@ public class DefaultPluginManager implements PluginManager {
                     classEntries.put(pluginId, parsedPlugin.classEntries());
                     multiRelease.put(pluginId, parsedPlugin.multiRelease());
                     iconPresent.put(pluginId, parsedPlugin.iconPresent());
-                } else {
-                    LOGGER.warn(
-                            "Duplicate plugin ID [{}]: keeping source archive [{}], ignoring trusted archive [{}]",
-                            pluginId,
-                            existingFile,
-                            pluginFile
-                    );
+                    return true;
                 }
-                return;
+                LOGGER.warn(
+                        "Duplicate plugin ID [{}]: keeping source archive [{}], ignoring trusted archive [{}]",
+                        pluginId,
+                        existingFile,
+                        pluginFile
+                );
+                return false;
+            }
+
+            if (existingFile != null && !strict) {
+                LOGGER.warn(
+                        "Duplicate plugin ID [{}]: keeping first archive [{}], ignoring [{}]",
+                        pluginId,
+                        existingFile,
+                        pluginFile
+                );
+                return false;
             }
 
             candidates.add(metadata);
@@ -684,6 +712,7 @@ public class DefaultPluginManager implements PluginManager {
             multiRelease.put(pluginId, parsedPlugin.multiRelease());
             iconPresent.put(pluginId, parsedPlugin.iconPresent());
             LOGGER.debug("Candidate plugin discovered: [{}] ({}@{})", metadata.name(), pluginId, metadata.version());
+            return true;
         }
     }
 

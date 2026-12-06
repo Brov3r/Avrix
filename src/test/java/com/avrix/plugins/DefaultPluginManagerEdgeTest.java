@@ -187,12 +187,17 @@ class DefaultPluginManagerEdgeTest {
                     .hasSize(3)
                     .extracting(PluginLoadResult::pluginId, PluginLoadResult::status)
                     .containsExactly(
-                            tuple("duplicate-plugin", PluginLoadStatus.FAILED),
-                            tuple("duplicate-plugin", PluginLoadStatus.FAILED),
+                            tuple("duplicate-plugin", PluginLoadStatus.SKIPPED),
+                            tuple("duplicate-plugin", PluginLoadStatus.LOADED),
                             tuple("independent-plugin", PluginLoadStatus.LOADED)
                     );
             assertThat(manager.getPlugins())
-                    .containsOnlyKeys("dummy-game", Constants.LOADER_ID, "independent-plugin");
+                    .containsOnlyKeys(
+                            "dummy-game",
+                            Constants.LOADER_ID,
+                            "duplicate-plugin",
+                            "independent-plugin"
+                    );
         }
     }
 
