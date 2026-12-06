@@ -105,6 +105,7 @@ public final class IsolatedConsoleAppender extends AppenderBase<ILoggingEvent> {
             return;
         }
 
+        lock.lock();
         try {
             byte[] bytes = encoder.encode(event);
             if (bytes == null || bytes.length == 0) {
@@ -112,16 +113,12 @@ public final class IsolatedConsoleAppender extends AppenderBase<ILoggingEvent> {
             }
 
             OutputStream targetStream = (event.getLevel().toInt() >= errorLevel.toInt()) ? errStream : outStream;
-
-            lock.lock();
-            try {
-                targetStream.write(bytes);
-                targetStream.flush();
-            } finally {
-                lock.unlock();
-            }
+            targetStream.write(bytes);
+            targetStream.flush();
         } catch (IOException e) {
             disableConsole("Failed to write log event directly to isolated console descriptors", e);
+        } finally {
+            lock.unlock();
         }
     }
 
