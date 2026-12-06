@@ -28,6 +28,8 @@ import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -51,6 +53,12 @@ import static org.assertj.core.api.Assertions.fail;
  */
 @DisplayName("LoaderFactory Unit Tests")
 class LoaderFactoryTest {
+
+    private static final String MODE_WIRING = "wiring";
+    private static final String MODE_RELATIVE_PLUGINS = "relative-plugins";
+    private static final String MODE_FAILED_INIT = "failed-init";
+    private static final String MODE_AUTO_ENVIRONMENT = "auto-environment";
+    private static final String MODE_CLOSE_UNREGISTERS = "close-unregisters";
 
     @TempDir
     Path tempDir;
@@ -111,21 +119,24 @@ class LoaderFactoryTest {
     /**
      * Verifies that relative plugin paths are rooted in the selected game installation.
      *
-     * @throws IOException if fixture directories cannot be created
+     * @throws Exception if the fixture or the forked scenario fails
      */
     @Test
-    public void shouldResolveRelativePluginDirectoryAgainstGameRoot() throws IOException {
-        org.junit.jupiter.api.Assumptions.assumeTrue(canRunInProcess());
+    @DisplayName("Should resolve a relative plugin directory against the game launch directory")
+    public void shouldResolveRelativePluginDirectoryAgainstGameRoot() throws Exception {
         Path gameRoot = Files.createDirectories(tempDir.resolve("game"));
-        TestGameProvider.launchDirectory = gameRoot;
-        LoaderConfig config = new LoaderConfig(Path.of("custom-plugins"), Constants.METADATA_NAME,
-                Constants.PLUGIN_EXTENSION, Constants.PLUGIN_ICON_NAME, TestGameProvider.ID,
-                Environment.AUTO, false, false);
+        Path relativePluginsDirectory = Path.of("custom-plugins");
 
-        try (LoaderContext context = LoaderFactory.create(config)) {
-            context.initialize();
-            assertThat(gameRoot.resolve("custom-plugins")).isDirectory();
-        }
+        ChildResult result = runChildScenario(
+                MODE_RELATIVE_PLUGINS,
+                gameRoot.toString(),
+                relativePluginsDirectory.toString()
+        );
+
+        Path expectedDirectory = gameRoot.resolve(relativePluginsDirectory).toAbsolutePath().normalize();
+        assertThat(result.text("resolvedPluginsDirectory")).isEqualTo(expectedDirectory.toString());
+        assertThat(result.flag("pluginsDirectoryCreated")).isTrue();
+        assertThat(expectedDirectory).isDirectory();
     }
 
     @Test
@@ -153,94 +164,50 @@ class LoaderFactoryTest {
 
     @Test
     @DisplayName("Should roll back services when provider initialization fails")
-    void shouldRollBackWhenProviderInitializationFails() {
-        org.junit.jupiter.api.Assumptions.assumeTrue(
-                canRunInProcess(),
-                "Test provider is not visible through the system class loader"
-        );
+    void shouldRollBackWhenProviderInitializationFails() throws Exception {
+        ChildResult result = runChildScenario(MODE_FAILED_INIT, tempDir.resolve("plugins").toString());
 
-        TestGameProvider.failInit = true;
-        ClassLoader previous = Thread.currentThread().getContextClassLoader();
-        LoaderConfig config = new LoaderConfig(
-                tempDir.resolve("plugins"),
-                Constants.METADATA_NAME,
-                Constants.PLUGIN_EXTENSION,
-                Constants.PLUGIN_ICON_NAME,
-                TestGameProvider.ID,
-                Environment.AUTO,
-                true,
-                false
-        );
-
-        assertThatThrownBy(() -> LoaderFactory.create(config))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("simulated provider init failure");
-
-        assertThat(ServiceManager.getRegisteredTypes()).isEmpty();
-        assertThat(Thread.currentThread().getContextClassLoader()).isSameAs(previous);
-        assertThat(TestGameProvider.closeCalls).isEqualTo(1);
+        assertThat(result.flag("threw")).isTrue();
+        assertThat(result.text("exceptionType")).isEqualTo(IllegalStateException.class.getName());
+        assertThat(result.text("exceptionMessage")).contains("simulated provider init failure");
+        assertThat(result.list("registeredTypes")).isEmpty();
+        assertThat(result.flag("contextClassLoaderRestored")).isTrue();
+        assertThat(result.integer("closeCalls")).isEqualTo(1);
     }
 
     @Test
     @DisplayName("Should resolve AUTO environment from the active provider")
     void shouldResolveAutoEnvironmentFromProvider() throws Exception {
-        org.junit.jupiter.api.Assumptions.assumeTrue(
-                canRunInProcess(),
-                "Test provider is not visible through the system class loader"
-        );
-
-        TestGameProvider.environment = Environment.CLIENT;
         Path pluginsDirectory = tempDir.resolve("auto-plugins");
         writePluginJar(pluginsDirectory.resolve("client-mod.jar"), "client-mod", Environment.CLIENT);
         writePluginJar(pluginsDirectory.resolve("server-mod.jar"), "server-mod", Environment.SERVER);
 
-        LoaderConfig config = new LoaderConfig(
-                pluginsDirectory,
-                Constants.METADATA_NAME,
-                Constants.PLUGIN_EXTENSION,
-                Constants.PLUGIN_ICON_NAME,
-                TestGameProvider.ID,
-                Environment.AUTO,
-                true,
-                false
-        );
+        ChildResult result = runChildScenario(MODE_AUTO_ENVIRONMENT, pluginsDirectory.toString());
 
-        LoaderContext context = LoaderFactory.create(config);
-        try {
-            context.initialize();
-            PluginManager pluginManager = ServiceManager.get(PluginManager.class);
-
-            assertThat(pluginManager.getPlugins())
-                    .containsKey("client-mod")
-                    .doesNotContainKey("server-mod");
-        } finally {
-            context.close();
-        }
+        assertThat(result.flag("clientLoaded")).isTrue();
+        assertThat(result.flag("serverLoaded")).isFalse();
+        assertThat(result.list("loadedPlugins"))
+                .contains("client-mod")
+                .doesNotContain("server-mod");
     }
 
     @Test
     @DisplayName("Should unregister loader-owned services when the context is closed")
-    void shouldUnregisterServicesWhenContextIsClosed() {
-        org.junit.jupiter.api.Assumptions.assumeTrue(
-                canRunInProcess(),
-                "Test provider is not visible through the system class loader"
-        );
+    void shouldUnregisterServicesWhenContextIsClosed() throws Exception {
+        ChildResult result = runChildScenario(MODE_CLOSE_UNREGISTERS, tempDir.resolve("plugins").toString());
 
-        LoaderConfig config = new LoaderConfig(
-                tempDir.resolve("plugins"),
-                Constants.METADATA_NAME,
-                Constants.PLUGIN_EXTENSION,
-                Constants.PLUGIN_ICON_NAME,
-                TestGameProvider.ID,
-                Environment.AUTO,
-                true,
-                false
-        );
-
-        LoaderContext context = LoaderFactory.create(config);
-        context.close();
-
-        assertThat(ServiceManager.getRegisteredTypes()).isEmpty();
+        assertThat(result.list("registeredBeforeClose"))
+                .containsExactlyInAnyOrder(
+                        KnotClassLoader.class.getName(),
+                        GameProvider.class.getName(),
+                        LoaderProvider.class.getName(),
+                        PluginManager.class.getName()
+                );
+        assertThat(result.list("registeredTypes")).isEmpty();
+        assertThat(result.flag("knotRegistered")).isFalse();
+        assertThat(result.flag("gameProviderRegistered")).isFalse();
+        assertThat(result.flag("loaderProviderRegistered")).isFalse();
+        assertThat(result.flag("pluginManagerRegistered")).isFalse();
     }
 
     @Test
@@ -354,18 +321,29 @@ class LoaderFactoryTest {
     }
 
     private ScenarioResult runScenarioInChild(Path pluginsDirectory) throws Exception {
-        Path resultFile = tempDir.resolve("loader-factory-result.properties");
-        Path outputFile = tempDir.resolve("loader-factory-child.log");
+        return ScenarioResult.fromProperties(
+                runChildProcess(MODE_WIRING, List.of(pluginsDirectory.toString()))
+        );
+    }
 
-        List<String> command = List.of(
+    private ChildResult runChildScenario(String mode, String... parameters) throws Exception {
+        return new ChildResult(runChildProcess(mode, Arrays.asList(parameters)));
+    }
+
+    private Properties runChildProcess(String mode, List<String> parameters) throws Exception {
+        Path resultFile = Files.createTempFile(tempDir, "loader-factory-" + mode + "-", ".properties");
+        Path outputFile = Files.createTempFile(tempDir, "loader-factory-" + mode + "-", ".log");
+
+        List<String> command = new ArrayList<>(List.of(
                 javaExecutable(),
                 "-D" + ZomboidConstants.CACHE_DIR_PROPERTY + "=" + tempDir.resolve("child-cache"),
                 "-cp",
                 buildChildClasspath(),
                 ChildMain.class.getName(),
-                pluginsDirectory.toString(),
+                mode,
                 resultFile.toString()
-        );
+        ));
+        command.addAll(parameters);
 
         ProcessBuilder processBuilder = new ProcessBuilder(command)
                 .redirectErrorStream(true)
@@ -375,7 +353,7 @@ class LoaderFactoryTest {
         boolean finished = process.waitFor(120, TimeUnit.SECONDS);
         if (!finished) {
             process.destroyForcibly();
-            fail("LoaderFactory child JVM did not finish within 120 seconds");
+            fail("LoaderFactory child JVM (%s) did not finish within 120 seconds".formatted(mode));
         }
 
         String output = Files.exists(outputFile)
@@ -383,7 +361,7 @@ class LoaderFactoryTest {
                 : "";
 
         assertThat(process.exitValue())
-                .as("LoaderFactory child JVM output:%n%s", output)
+                .as("LoaderFactory child JVM (%s) output:%n%s", mode, output)
                 .isZero();
         assertThat(resultFile).exists();
 
@@ -391,7 +369,7 @@ class LoaderFactoryTest {
         try (InputStream inputStream = Files.newInputStream(resultFile)) {
             properties.load(inputStream);
         }
-        return ScenarioResult.fromProperties(properties);
+        return properties;
     }
 
     private static String buildChildClasspath() {
@@ -413,11 +391,9 @@ class LoaderFactoryTest {
         addCodeSource(entries, GameProvider.class);
         addCodeSource(entries, Constants.class);
 
-        if (entries.isEmpty()) {
-            String javaClassPath = System.getProperty("java.class.path");
-            if (javaClassPath != null) {
-                entries.addAll(List.of(javaClassPath.split(Pattern.quote(File.pathSeparator))));
-            }
+        String javaClassPath = System.getProperty("java.class.path");
+        if (javaClassPath != null) {
+            entries.addAll(Arrays.asList(javaClassPath.split(Pattern.quote(File.pathSeparator))));
         }
 
         return String.join(File.pathSeparator, entries);
@@ -522,6 +498,31 @@ class LoaderFactoryTest {
     }
 
     /**
+     * Typed accessor over the properties returned by a forked scenario.
+     *
+     * @param properties raw scenario result properties
+     */
+    private record ChildResult(Properties properties) {
+
+        private String text(String key) {
+            return properties.getProperty(key);
+        }
+
+        private int integer(String key) {
+            return Integer.parseInt(properties.getProperty(key));
+        }
+
+        private boolean flag(String key) {
+            return Boolean.parseBoolean(properties.getProperty(key));
+        }
+
+        private List<String> list(String key) {
+            String value = properties.getProperty(key, "");
+            return value.isBlank() ? List.of() : Arrays.asList(value.split(","));
+        }
+    }
+
+    /**
      * Child JVM entry point used when the Gradle system class loader cannot see the test classpath.
      */
     public static final class ChildMain {
@@ -536,21 +537,183 @@ class LoaderFactoryTest {
         }
 
         /**
-         * Runs the loader wiring scenario and writes its result.
+         * Runs the requested loader scenario and writes its result.
          *
-         * @param args plugins directory path followed by the result file path
+         * @param args scenario mode, result file path, and mode-specific parameters
          * @throws Exception if the scenario or result serialization fails
          */
         public static void main(String[] args) throws Exception {
-            if (args.length != 2) {
-                throw new IllegalArgumentException("Expected plugins directory and result file paths");
+            if (args.length < 2) {
+                throw new IllegalArgumentException("Expected scenario mode and result file path");
             }
 
-            ScenarioResult result = runScenario(Path.of(args[0]));
+            String mode = args[0];
+            Path resultFile = Path.of(args[1]);
+            List<String> parameters = Arrays.asList(args).subList(2, args.length);
 
-            try (OutputStream outputStream = Files.newOutputStream(Path.of(args[1]))) {
-                result.toProperties().store(outputStream, "LoaderFactory scenario result");
+            Properties result = switch (mode) {
+                case MODE_WIRING -> wiringResult(parameters);
+                case MODE_RELATIVE_PLUGINS -> relativePluginsResult(parameters);
+                case MODE_FAILED_INIT -> failedInitResult(parameters);
+                case MODE_AUTO_ENVIRONMENT -> autoEnvironmentResult(parameters);
+                case MODE_CLOSE_UNREGISTERS -> closeUnregistersResult(parameters);
+                default -> throw new IllegalArgumentException("Unknown scenario mode: " + mode);
+            };
+
+            try (OutputStream outputStream = Files.newOutputStream(resultFile)) {
+                result.store(outputStream, "LoaderFactory " + mode + " scenario result");
             }
+        }
+
+        private static Properties wiringResult(List<String> parameters) {
+            requireParameterCount(parameters, 1, "plugins directory");
+            return runScenario(Path.of(parameters.getFirst())).toProperties();
+        }
+
+        private static Properties relativePluginsResult(List<String> parameters) {
+            requireParameterCount(parameters, 2, "game root and relative plugins directory");
+            Path gameRoot = Path.of(parameters.get(0));
+            Path relativePluginsDirectory = Path.of(parameters.get(1));
+
+            ServiceManager.clear();
+            TestGameProvider.reset();
+            TestGameProvider.launchDirectory = gameRoot;
+
+            LoaderConfig config = new LoaderConfig(
+                    relativePluginsDirectory,
+                    Constants.METADATA_NAME,
+                    Constants.PLUGIN_EXTENSION,
+                    Constants.PLUGIN_ICON_NAME,
+                    TestGameProvider.ID,
+                    Environment.AUTO,
+                    false,
+                    false
+            );
+
+            Properties result = new Properties();
+            try (LoaderContext context = LoaderFactory.create(config)) {
+                context.initialize();
+                Path resolvedDirectory = gameRoot.resolve(relativePluginsDirectory).toAbsolutePath().normalize();
+                result.setProperty("resolvedPluginsDirectory", resolvedDirectory.toString());
+                result.setProperty("pluginsDirectoryCreated", Boolean.toString(Files.isDirectory(resolvedDirectory)));
+            }
+            return result;
+        }
+
+        private static Properties failedInitResult(List<String> parameters) {
+            requireParameterCount(parameters, 1, "plugins directory");
+            Path pluginsDirectory = Path.of(parameters.get(0));
+
+            ServiceManager.clear();
+            TestGameProvider.reset();
+            TestGameProvider.failInit = true;
+            ClassLoader previousContextClassLoader = Thread.currentThread().getContextClassLoader();
+
+            LoaderConfig config = new LoaderConfig(
+                    pluginsDirectory,
+                    Constants.METADATA_NAME,
+                    Constants.PLUGIN_EXTENSION,
+                    Constants.PLUGIN_ICON_NAME,
+                    TestGameProvider.ID,
+                    Environment.AUTO,
+                    true,
+                    false
+            );
+
+            Properties result = new Properties();
+            try {
+                LoaderFactory.create(config);
+                result.setProperty("threw", "false");
+            } catch (IllegalStateException exception) {
+                result.setProperty("threw", "true");
+                result.setProperty("exceptionType", exception.getClass().getName());
+                result.setProperty("exceptionMessage", String.valueOf(exception.getMessage()));
+            }
+            result.setProperty("registeredTypes", registeredTypeNames());
+            result.setProperty("contextClassLoaderRestored", Boolean.toString(
+                    Thread.currentThread().getContextClassLoader() == previousContextClassLoader
+            ));
+            result.setProperty("closeCalls", Integer.toString(TestGameProvider.closeCalls));
+            return result;
+        }
+
+        private static Properties autoEnvironmentResult(List<String> parameters) {
+            requireParameterCount(parameters, 1, "plugins directory");
+            Path pluginsDirectory = Path.of(parameters.get(0));
+
+            ServiceManager.clear();
+            TestGameProvider.reset();
+            TestGameProvider.environment = Environment.CLIENT;
+
+            LoaderConfig config = new LoaderConfig(
+                    pluginsDirectory,
+                    Constants.METADATA_NAME,
+                    Constants.PLUGIN_EXTENSION,
+                    Constants.PLUGIN_ICON_NAME,
+                    TestGameProvider.ID,
+                    Environment.AUTO,
+                    true,
+                    false
+            );
+
+            Properties result = new Properties();
+            LoaderContext context = LoaderFactory.create(config);
+            try {
+                context.initialize();
+                PluginManager pluginManager = ServiceManager.get(PluginManager.class);
+                result.setProperty("clientLoaded", Boolean.toString(pluginManager.getPlugins().containsKey("client-mod")));
+                result.setProperty("serverLoaded", Boolean.toString(pluginManager.getPlugins().containsKey("server-mod")));
+                result.setProperty("loadedPlugins", String.join(",", pluginManager.getPlugins().keySet().stream()
+                        .sorted()
+                        .toList()));
+            } finally {
+                context.close();
+            }
+            return result;
+        }
+
+        private static Properties closeUnregistersResult(List<String> parameters) {
+            requireParameterCount(parameters, 1, "plugins directory");
+            Path pluginsDirectory = Path.of(parameters.get(0));
+
+            ServiceManager.clear();
+            TestGameProvider.reset();
+
+            LoaderConfig config = new LoaderConfig(
+                    pluginsDirectory,
+                    Constants.METADATA_NAME,
+                    Constants.PLUGIN_EXTENSION,
+                    Constants.PLUGIN_ICON_NAME,
+                    TestGameProvider.ID,
+                    Environment.AUTO,
+                    true,
+                    false
+            );
+
+            LoaderContext context = LoaderFactory.create(config);
+            Properties result = new Properties();
+            result.setProperty("registeredBeforeClose", registeredTypeNames());
+            context.close();
+            result.setProperty("registeredTypes", registeredTypeNames());
+            result.setProperty("knotRegistered", Boolean.toString(ServiceManager.contains(KnotClassLoader.class)));
+            result.setProperty("gameProviderRegistered", Boolean.toString(ServiceManager.contains(GameProvider.class)));
+            result.setProperty("loaderProviderRegistered", Boolean.toString(ServiceManager.contains(LoaderProvider.class)));
+            result.setProperty("pluginManagerRegistered", Boolean.toString(ServiceManager.contains(PluginManager.class)));
+            return result;
+        }
+
+        private static void requireParameterCount(List<String> parameters, int expected, String description) {
+            if (parameters.size() != expected) {
+                throw new IllegalArgumentException("Expected %d parameter(s) (%s), got %d"
+                        .formatted(expected, description, parameters.size()));
+            }
+        }
+
+        private static String registeredTypeNames() {
+            return String.join(",", ServiceManager.getRegisteredTypes().stream()
+                    .map(Class::getName)
+                    .sorted()
+                    .toList());
         }
     }
 }
