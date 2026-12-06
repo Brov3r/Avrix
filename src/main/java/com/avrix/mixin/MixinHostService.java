@@ -117,17 +117,22 @@ public final class MixinHostService extends MixinServiceAbstract {
         if (initialized) {
             return;
         }
-        initialized = true;
 
-        IMixinTransformerFactory transformerFactory = getInternal(IMixinTransformerFactory.class);
-        if (transformerFactory == null) {
-            LOGGER.error("Mixin transformer factory was not offered by the Mixin bootstrap");
-        } else {
-            transformerFactory.createTransformer();
+        try {
+            IMixinTransformerFactory transformerFactory = getInternal(IMixinTransformerFactory.class);
+            if (transformerFactory == null) {
+                LOGGER.error("Mixin transformer factory was not offered by the Mixin bootstrap");
+            } else {
+                transformerFactory.createTransformer();
+            }
+
+            super.init();
+            initialized = true;
+            LOGGER.info("Mixin host service initialized.");
+        } catch (RuntimeException | Error failure) {
+            initialized = false;
+            throw failure;
         }
-
-        super.init();
-        LOGGER.info("Mixin host service initialized.");
     }
 
     /**
