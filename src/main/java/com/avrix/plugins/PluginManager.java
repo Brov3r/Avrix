@@ -128,7 +128,7 @@ public interface PluginManager {
      */
     default List<PluginData> getUserPlugins() {
         return getPlugins().values().stream()
-                .filter(plugin -> plugin.getPluginPath().isPresent())
+                .filter(plugin -> !plugin.isSynthetic())
                 .sorted(Comparator.comparing(PluginData::id))
                 .toList();
     }
