@@ -540,14 +540,15 @@ public class KnotClassLoader extends URLClassLoader {
 
         try {
             URLConnection connection = resource.openConnection();
-            byte[] rawBytes = readResourceBytes(connection);
+            ClassResource classResource = readClassResource(connection);
+            byte[] rawBytes = classResource.bytes();
             byte[] transformedBytes = transformClass(name, rawBytes);
             byte[] finalBytes = (transformedBytes != null) ? transformedBytes : rawBytes;
 
             definePackageIfNecessary(name);
 
             URL codeSourceUrl = extractCodeSourceUrl(resource, connection);
-            CodeSource codeSource = new CodeSource(codeSourceUrl, (CodeSigner[]) null);
+            CodeSource codeSource = new CodeSource(codeSourceUrl, classResource.codeSigners());
             ProtectionDomain domain = new ProtectionDomain(codeSource, null, this, null);
 
             return defineClass(name, finalBytes, 0, finalBytes.length, domain);
@@ -613,29 +614,41 @@ public class KnotClassLoader extends URLClassLoader {
     }
 
     /**
-     * Reads all raw bytes of a class resource from a cached local JAR handle or a regular URL stream.
+     * Reads class bytes together with the code signers declared by a signed JAR entry.
      * <p>
      * Cached handles avoid reopening the archive for every class. This is especially important for
      * multi-release JARs, which cannot use the class index and are resolved through the standard
      * URL lookup. Non-local JARs keep the original stream behavior. Handles are released by {@link #close()}.
      *
      * @param connection the opened resource connection
-     * @return raw byte array
+     * @return raw class bytes and their code signers, or {@code null} signers for unsigned resources
      * @throws IOException if reading the resource stream fails
      */
-    private byte[] readResourceBytes(URLConnection connection) throws IOException {
+    private ClassResource readClassResource(URLConnection connection) throws IOException {
         if (connection instanceof JarURLConnection jarConnection) {
             Path jarPath = localJarPath(jarConnection.getJarFileURL());
             if (jarPath != null && jarConnection.getEntryName() != null) {
                 return readJarEntryBytes(jarConnection, jarPath);
             }
         }
+
         connection.setUseCaches(false);
+        byte[] bytes;
         try (InputStream inputStream = connection.getInputStream();
                 ByteArrayOutputStream buffer = new ByteArrayOutputStream(Math.max(4096, inputStream.available()))) {
             inputStream.transferTo(buffer);
-            return buffer.toByteArray();
+            bytes = buffer.toByteArray();
         }
+
+        if (connection instanceof JarURLConnection jarConnection) {
+            try {
+                JarEntry entry = jarConnection.getJarEntry();
+                return new ClassResource(bytes, entry == null ? null : entry.getCodeSigners());
+            } catch (IOException | RuntimeException e) {
+                LOGGER.trace("Unable to read JAR entry metadata for [{}]", connection.getURL(), e);
+            }
+        }
+        return new ClassResource(bytes, null);
     }
 
     /**
@@ -643,10 +656,10 @@ public class KnotClassLoader extends URLClassLoader {
      *
      * @param connection JAR connection that identifies the archive and entry
      * @param jarPath    absolute path of the local archive
-     * @return raw entry bytes
+     * @return raw entry bytes and their code signers
      * @throws IOException if the entry or archive cannot be read
      */
-    private byte[] readJarEntryBytes(JarURLConnection connection, Path jarPath) throws IOException {
+    private ClassResource readJarEntryBytes(JarURLConnection connection, Path jarPath) throws IOException {
         String entryName = connection.getEntryName();
         if (entryName == null) {
             throw new IOException("Missing JAR entry name: " + connection.getURL());
@@ -658,11 +671,13 @@ public class KnotClassLoader extends URLClassLoader {
             throw new IOException("Missing JAR entry [" + entryName + "] in " + connection.getJarFileURL());
         }
 
+        byte[] bytes;
         try (InputStream inputStream = jarFile.getInputStream(entry);
                 ByteArrayOutputStream buffer = new ByteArrayOutputStream(Math.max(4096, inputStream.available()))) {
             inputStream.transferTo(buffer);
-            return buffer.toByteArray();
+            bytes = buffer.toByteArray();
         }
+        return new ClassResource(bytes, entry.getCodeSigners());
     }
 
     /**
@@ -854,5 +869,14 @@ public class KnotClassLoader extends URLClassLoader {
      * @param urlPosition zero-based classpath position of the owning URL
      */
     private record IndexedClassResource(URL url, int urlPosition) {
+    }
+
+    /**
+     * Class bytes together with the code signers reported by the containing JAR entry.
+     *
+     * @param bytes       raw class bytes
+     * @param codeSigners code signers, or {@code null} for unsigned resources
+     */
+    private record ClassResource(byte[] bytes, CodeSigner[] codeSigners) {
     }
 }
