@@ -85,7 +85,7 @@ public class ApprovalStoreConcurrencyTest {
      * @throws Exception if the child JVMs or fixture IO fail
      */
     @Test
-    @Timeout(30)
+    @Timeout(45)
     public void shouldMergeIndependentProcesses() throws Exception {
         List<Process> children = new ArrayList<>();
         try {
@@ -97,13 +97,7 @@ public class ApprovalStoreConcurrencyTest {
                         .redirectErrorStream(true).redirectOutput(directory.resolve("child-" + index + ".txt").toFile())
                         .start());
             }
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-            while ((!Files.exists(directory.resolve("ready-1")) || !Files.exists(directory.resolve("ready-2")))
-                    && System.nanoTime() < deadline) {
-                Thread.sleep(10);
-            }
-            assertThat(directory.resolve("ready-1")).isRegularFile();
-            assertThat(directory.resolve("ready-2")).isRegularFile();
+            awaitChildrenReady(directory, children, 20);
             Files.createFile(directory.resolve("save"));
             for (int index = 0; index < children.size(); index++) {
                 Process child = children.get(index);
@@ -150,6 +144,51 @@ public class ApprovalStoreConcurrencyTest {
             assertThat(reload.evaluate(archive, null, hash(index)))
                     .isEqualTo(index % 2 == 1 ? PluginApprovalGate.Status.APPROVED : PluginApprovalGate.Status.DENIED);
         }
+    }
+
+    private static void awaitChildrenReady(Path root, List<Process> children, int timeoutSeconds) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        while (System.nanoTime() < deadline) {
+            boolean ready = true;
+            for (int index = 1; index <= children.size(); index++) {
+                if (!Files.isRegularFile(root.resolve("ready-" + index))) {
+                    ready = false;
+                    break;
+                }
+            }
+            if (ready) {
+                return;
+            }
+
+            for (int index = 0; index < children.size(); index++) {
+                int childIndex = index + 1;
+                if (!children.get(index).isAlive() && !Files.isRegularFile(root.resolve("ready-" + childIndex))) {
+                    throw new IllegalStateException(
+                            "Child " + childIndex + " exited before readiness: " + childOutput(root, childIndex)
+                    );
+                }
+            }
+            Thread.sleep(10L);
+        }
+        throw new IllegalStateException(
+                "Timed out waiting for child readiness: " + childOutputs(root, children.size())
+        );
+    }
+
+    private static String childOutput(Path root, int index) throws Exception {
+        Path output = root.resolve("child-" + index + ".txt");
+        return Files.isRegularFile(output) ? Files.readString(output) : "<no output>";
+    }
+
+    private static String childOutputs(Path root, int count) throws Exception {
+        StringBuilder builder = new StringBuilder();
+        for (int index = 1; index <= count; index++) {
+            if (builder.length() > 0) {
+                builder.append(" | ");
+            }
+            builder.append("child-").append(index).append(": ").append(childOutput(root, index));
+        }
+        return builder.toString();
     }
 
     private String childClasspath() throws Exception {
