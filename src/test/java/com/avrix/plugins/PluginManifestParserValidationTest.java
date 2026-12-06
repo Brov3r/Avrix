@@ -32,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PluginManifestParserValidationTest {
 
     private final PluginManifestParser lenientParser = new PluginManifestParser();
+    private final PluginManifestParser strictParser = new PluginManifestParser(true);
 
     @TempDir
     Path tempDir;
@@ -47,8 +48,21 @@ class PluginManifestParserValidationTest {
                 entryPoint: com.example.Main
                 """);
 
-        assertThat(lenientParser.fromNode(node).id()).isEqualTo("valid-plugin");
-        assertThat(lenientParser.fromNode(node).id()).isEqualTo("valid-plugin");
+        Logger logger = (Logger) LoggerFactory.getLogger(PluginManifestParser.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            assertThat(lenientParser.fromNode(node).id()).isEqualTo("valid-plugin");
+            assertThat(strictParser.fromNode(node).id()).isEqualTo("valid-plugin");
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertThat(appender.list)
+                .extracting(ILoggingEvent::getFormattedMessage)
+                .filteredOn(message -> message.contains("Unknown metadata key [entryPoint]"))
+                .hasSize(2);
     }
 
     @Test
@@ -63,7 +77,7 @@ class PluginManifestParserValidationTest {
         assertThatThrownBy(() -> lenientParser.fromNode(node))
                 .isInstanceOf(SerializationException.class)
                 .hasMessageContaining("Missing required metadata key [schema]");
-        assertThatThrownBy(() -> lenientParser.fromNode(node))
+        assertThatThrownBy(() -> strictParser.fromNode(node))
                 .isInstanceOf(SerializationException.class)
                 .hasMessageContaining("Missing required metadata key [schema]");
     }
@@ -213,7 +227,7 @@ class PluginManifestParserValidationTest {
                 """);
 
         assertThat(lenientParser.fromNode(node).loadBefore()).containsExactly("plugin-a");
-        assertThat(lenientParser.fromNode(node).loadBefore()).containsExactly("plugin-a");
+        assertThat(strictParser.fromNode(node).loadBefore()).containsExactly("plugin-a");
     }
 
     @Test
@@ -363,7 +377,7 @@ class PluginManifestParserValidationTest {
         assertThatThrownBy(() -> lenientParser.fromNode(node))
                 .isInstanceOf(SerializationException.class)
                 .hasMessageContaining("must match identifier pattern");
-        assertThatThrownBy(() -> lenientParser.fromNode(node))
+        assertThatThrownBy(() -> strictParser.fromNode(node))
                 .isInstanceOf(SerializationException.class)
                 .hasMessageContaining("must match identifier pattern");
     }
@@ -381,7 +395,7 @@ class PluginManifestParserValidationTest {
                 """);
 
         assertThat(lenientParser.fromNode(node).authors()).isEmpty();
-        assertThat(lenientParser.fromNode(node).authors()).isEmpty();
+        assertThat(strictParser.fromNode(node).authors()).isEmpty();
     }
 
     @Test
@@ -452,13 +466,17 @@ class PluginManifestParserValidationTest {
         try {
             assertThat(lenientParser.fromJarFile(jarPath, Constants.METADATA_NAME).id())
                     .isEqualTo("jar-plugin");
+            assertThat(strictParser.fromJarFile(jarPath, Constants.METADATA_NAME).id())
+                    .isEqualTo("jar-plugin");
         } finally {
             logger.detachAppender(appender);
         }
 
-        assertThat(appender.list).anySatisfy(event -> assertThat(event.getFormattedMessage())
-                .contains("plugin.jar")
-                .contains("Unknown metadata key [typoKey]"));
+        assertThat(appender.list)
+                .extracting(ILoggingEvent::getFormattedMessage)
+                .filteredOn(message -> message.contains("plugin.jar")
+                        && message.contains("Unknown metadata key [typoKey]"))
+                .hasSize(2);
     }
 
     @Test
