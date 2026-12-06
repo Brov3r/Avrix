@@ -108,19 +108,25 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
 
     /**
      * Transforms class bytecode using the active Mixin transformer.
+     * <p>
+     * Classes that are not registered mixin targets bypass the instance monitor. Target transformations remain
+     * serialized because Mixin keeps process-wide transformer state.
      *
      * @param className     binary name of the class
      * @param originalBytes original class bytes
      * @return transformed class bytes, or {@code null} if the class is not a registered mixin target
      */
     @Override
-    public synchronized byte[] transform(String className, byte[] originalBytes) {
+    public byte[] transform(String className, byte[] originalBytes) {
         if (className == null || originalBytes == null || !targetClasses.contains(className)) {
             return null;
         }
 
         try {
-            byte[] transformed = transformer.transformClass(environment, className, originalBytes);
+            byte[] transformed;
+            synchronized (this) {
+                transformed = transformer.transformClass(environment, className, originalBytes);
+            }
             return transformed == null || Arrays.equals(transformed, originalBytes) ? null : transformed;
         } catch (Throwable failure) {
             FatalErrors.rethrowIfFatal(failure);
