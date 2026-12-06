@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.PrintStream;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -318,14 +319,21 @@ class LineReadingOutputStreamTest {
     }
 
     @Test
-    @DisplayName("Should grow the internal buffer for long lines")
-    void shouldGrowBufferForLongLines() throws IOException {
-        String longLine = "x".repeat(10_000);
+    @DisplayName("Should handle long lines without retaining an oversized buffer")
+    void shouldNotRetainOversizedBufferForLongLines() throws Exception {
+        String longLine = "x".repeat(2 * 1024 * 1024);
         LineReadingOutputStream stream = new LineReadingOutputStream(lines::add);
 
         stream.write((longLine + "\n").getBytes(StandardCharsets.UTF_8));
 
         assertThat(lines).containsExactly(longLine);
+        assertThat(bufferCapacity(stream)).isLessThanOrEqualTo(1024 * 1024);
+    }
+
+    private static int bufferCapacity(LineReadingOutputStream stream) throws ReflectiveOperationException {
+        Field field = LineReadingOutputStream.class.getDeclaredField("buf");
+        field.setAccessible(true);
+        return ((byte[]) field.get(stream)).length;
     }
 
     @Test
