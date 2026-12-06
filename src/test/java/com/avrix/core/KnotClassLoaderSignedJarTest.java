@@ -82,6 +82,9 @@ class KnotClassLoaderSignedJarTest {
             assertThat(loaded.getClassLoader()).isSameAs(loader);
             assertThat(loaded.getMethod("getGreeting", String.class).invoke(instance, "World"))
                     .isEqualTo("Hello, World");
+            var codeSource = loaded.getProtectionDomain().getCodeSource();
+            assertThat(codeSource).isNotNull();
+            assertThat(codeSource.getCodeSigners()).as("signed JAR code signers").isNotNull().isNotEmpty();
         }
 
         String classPath = classResourcePath(TargetGameService.class);
