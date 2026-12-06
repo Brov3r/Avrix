@@ -26,8 +26,11 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -176,17 +179,41 @@ public class PluginLifecycleSafetyTest {
         try (var loader = loader(); var executor = Executors.newFixedThreadPool(2)) {
             var manager = manager(loader, name -> {}, false);
             manager.init();
+            var stop = new AtomicBoolean();
+            var closePhase = new AtomicBoolean();
+            var loadedSeen = new CountDownLatch(1);
+            var emptyAfterClose = new CountDownLatch(1);
+            var failure = new AtomicReference<Throwable>();
             var reader = executor.submit(() -> {
-                for (int i = 0; i < 10000; i++) {
-                    manager.getPlugins();
+                try {
+                    while (!stop.get()) {
+                        var plugins = manager.getPlugins();
+                        if (plugins.containsKey("snapshot")) {
+                            loadedSeen.countDown();
+                        }
+                        if (closePhase.get() && plugins.isEmpty()) {
+                            emptyAfterClose.countDown();
+                        }
+                        Thread.onSpinWait();
+                    }
+                } catch (Throwable throwable) {
+                    failure.set(throwable);
                 }
             });
-            manager.loadPlugin(new PluginData(archive, null, null, new Metadata.Builder()
-                    .id("snapshot").name("Snapshot").version("1.0.0").build()));
+
+            try {
+                manager.loadPlugin(new PluginData(archive, null, null, new Metadata.Builder()
+                        .id("snapshot").name("Snapshot").version("1.0.0").build()));
+                assertThat(loadedSeen.await(10, TimeUnit.SECONDS)).isTrue();
+                closePhase.set(true);
+                manager.close();
+                assertThat(emptyAfterClose.await(10, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                stop.set(true);
+                manager.close();
+            }
             reader.get(10, TimeUnit.SECONDS);
-            assertThat(manager.getPlugins()).containsKey("snapshot");
-            manager.close();
-            assertThat(manager.getPlugins()).isEmpty();
+            assertThat(failure.get()).isNull();
         }
     }
 
