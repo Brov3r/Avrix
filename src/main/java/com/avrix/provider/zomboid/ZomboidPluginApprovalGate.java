@@ -112,7 +112,7 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
      * @return approval status
      */
     @Override
-    public Status evaluate(PluginArchive archive, Metadata metadata) {
+    public synchronized Status evaluate(PluginArchive archive, Metadata metadata) {
         return evaluateInternal(archive, metadata, null);
     }
 
@@ -125,7 +125,7 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
      * @return approval status
      */
     @Override
-    public Status evaluate(PluginArchive archive, Metadata metadata, String contentHash) {
+    public synchronized Status evaluate(PluginArchive archive, Metadata metadata, String contentHash) {
         return evaluateInternal(archive, metadata, contentHash);
     }
 
@@ -136,7 +136,7 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
      * not strand them until the next approval batch.
      */
     @Override
-    public void flushPending() {
+    public synchronized void flushPending() {
         if (pending.isEmpty()) {
             saveUnsavedDecisions();
             return;
