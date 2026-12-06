@@ -1,6 +1,5 @@
 package com.avrix.core;
 
-import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -118,12 +117,12 @@ public final class ServiceManager {
     }
 
     /**
-     * Returns an unmodifiable set of all currently registered service types.
+     * Returns an immutable snapshot of the currently registered service types.
      *
-     * @return unmodifiable view of registered service {@link Class} keys
+     * @return immutable snapshot of registered service {@link Class} keys
      */
     public static Set<Class<?>> getRegisteredTypes() {
-        return Collections.unmodifiableSet(SERVICES.keySet());
+        return Set.copyOf(SERVICES.keySet());
     }
 
     /**
