@@ -1,9 +1,10 @@
 -- Detection of an active Avrix loader session.
 --
 -- Avrix writes one avrix-active.marker in the Lua cache at startup. On Windows the
--- file is kept open with DELETE_ON_CLOSE, so Lua checks its presence and the operating
--- system removes it when the loader process exits, including after a crash. On other
--- systems the marker stays readable and its timestamp is refreshed every 30 seconds.
+-- file is kept open with DELETE_ON_CLOSE, so the operating system removes it when the
+-- loader process exits, including after a crash. Lua only checks its presence there.
+-- On other systems the marker stays readable and its timestamp is refreshed every
+-- 30 seconds.
 
 --- Maximum age of the last marker heartbeat before the loader is considered inactive.
 local MAX_MARKER_AGE_MS = 5 * 60 * 1000
@@ -43,29 +44,22 @@ end
 --- Checks whether the shared marker exists.
 ---@return boolean exists True when the loader marker file is present.
 local function markerExists()
-    return type(cacheFileExists) == "function" and cacheFileExists(MARKER_NAME)
-end
-
---- Checks whether the marker is held open by a live loader process.
----
---- On Windows a stale marker is readable, while an active marker is locked by the
---- loader and cannot be opened with getFileReader.
----@return boolean locked True when the marker cannot be opened for reading.
-local function markerIsLocked()
-    local reader = getFileReader(MARKER_NAME, false)
-    if reader == nil then
-        return true
+    if type(cacheFileExists) ~= "function" then
+        return false
     end
-    pcall(function()
-        reader:close()
-    end)
-    return false
+
+    local ok, exists = pcall(cacheFileExists, MARKER_NAME)
+    return ok and exists == true
 end
 
 --- Reads the shared cache marker written by the loader.
 ---@return number|nil timestamp Marker timestamp in milliseconds, or nil when unavailable.
 local function readMarkerTimestamp()
-    return readTimestamp(getFileReader(MARKER_NAME, false))
+    local ok, reader = pcall(getFileReader, MARKER_NAME, false)
+    if not ok then
+        return nil
+    end
+    return readTimestamp(reader)
 end
 
 --- Checks whether the Avrix loader marked the current session as active.
@@ -76,7 +70,7 @@ end
 ---@return boolean active True when the Avrix loader is active for this session.
 function AvrixRuntime.isActive()
     if IS_WINDOWS then
-        return markerExists() and markerIsLocked()
+        return markerExists()
     end
 
     local markerTime = readMarkerTimestamp()
