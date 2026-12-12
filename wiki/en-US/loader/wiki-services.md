@@ -1,16 +1,16 @@
 [Home](../../wiki-language.md) > [Documentation](../wiki-main.md) > Services
 
-## 🔧 Services
+# 🔧 Services
 
-`ServiceManager` is the centralized, thread-safe service registry (Service Locator) of the Avrix loader, designed for
-registering, discovering, and interacting with services via their types and interfaces.
+`ServiceManager` binds a type to one object. A provider plugin registers an implementation;
+a consumer retrieves it through a shared interface. The registry is thread-safe; your service is not necessarily so.
 
-It enforces loose coupling between plugins: one plugin can declare an API (interface) and register its implementation,
-while other plugins consume the service without direct dependencies on the underlying implementation classes.
+[Example](#-registering-a-service) · [Plugin lookup](#-plugin-lookup-and-version-checks) ·
+[Class conflicts](#-classpath-conflicts) · [Repeated loading](#-repeated-loading-is-not-hot-reload)
 
 ---
 
-### 🧱 Built-in Services
+## 🧱 Built-in Services
 
 The loader registers these contracts during bootstrap:
 
@@ -28,157 +28,104 @@ plugin should declare a dependency or a `loadAfter` entry so the provider plugin
 
 ---
 
-### 🧩 Registering a Service
+## 🧩 Registering a Service
 
-To register a service in `ServiceManager`, use the `register(Class<T> serviceType, T implementation)` method. Exactly
-one service instance is registered per contract type.
+Two files in the provider plugin. Shared interface `GreetingService.java`:
 
 ```java
-package com.example.database;
+package com.example.api;
+
+/**
+ * Provides a greeting to other plugins.
+ */
+public interface GreetingService {
+    /**
+     * Builds a greeting for a player.
+     *
+     * @param name player name
+     * @return greeting text
+     */
+    String greet(String name);
+}
+```
+
+Entrypoint `GreetingPlugin.java` (declare it in the provider's metadata):
+
+```java
+package com.example.provider;
 
 import com.avrix.core.ServiceManager;
 import com.avrix.plugins.Plugin;
 import com.avrix.plugins.PluginData;
+import com.example.api.GreetingService;
 
 /**
- * Service interface — public contract.
+ * Registers the greeting service for this plugin's lifetime.
  */
-public interface DatabaseService {
-    void connect(String url);
+public final class GreetingPlugin implements Plugin {
+    private boolean registered;
 
-    void disconnect();
-
-    boolean isConnected();
-}
-
-/**
- * Service implementation.
- */
-public class PostgreSQLService implements DatabaseService {
-    @Override
-    public void connect(String url) {
-        throw new UnsupportedOperationException("Connect implementation is omitted from this example.");
-    }
-
-    @Override
-    public void disconnect() {
-        throw new UnsupportedOperationException("Disconnect implementation is omitted from this example.");
-    }
-
-    @Override
-    public boolean isConnected() {
-        return true;
-    }
-}
-
-/**
- * Entrypoint of the service provider plugin.
- */
-public class DatabasePlugin implements Plugin {
-
+    /**
+     * Publishes the service before consumers initialize.
+     *
+     * @param pluginData metadata and archive access
+     */
     @Override
     public void onInitialize(PluginData pluginData) {
-        ServiceManager.register(DatabaseService.class, new PostgreSQLService());
+        ServiceManager.register(GreetingService.class, name -> "Hello, " + name);
+        registered = true;
     }
-}
-```
 
-> [!WARNING]
-> If a service for the specified class is already registered, `ServiceManager.register` throws an
-`IllegalStateException`. This safeguards the runtime against unintended implementation collisions.
-
-Register services from `onInitialize` and unregister only the contracts your plugin owns from `onShutdown`:
-
-```java
-@Override
-public void onShutdown() {
-    ServiceManager.unregister(DatabaseService.class);
-}
-```
-
-The loader invokes plugin shutdown callbacks in reverse load order through `PluginManager.close()`.
-
----
-
-### 🛫 Resolving a Service
-
-You can resolve a registered service in two ways depending on whether the dependency is mandatory:
-
-#### 1. Mandatory Service (`get`)
-
-Use this when your plugin strictly requires the service to operate. Throws an `IllegalStateException` if the service is
-missing:
-
-```java
-package com.example.consumer;
-
-import com.avrix.core.ServiceManager;
-import com.avrix.plugins.Plugin;
-import com.avrix.plugins.PluginData;
-import com.example.database.DatabaseService;
-
-public class ConsumerPlugin implements Plugin {
-
+    /**
+     * Removes only the registration successfully created by this plugin.
+     */
     @Override
-    public void onInitialize(PluginData pluginData) {
-        DatabaseService dbService = ServiceManager.get(DatabaseService.class);
-        dbService.connect("jdbc:postgresql://localhost:5432/zomboid");
+    public void onShutdown() {
+        if (registered) {
+            ServiceManager.unregister(GreetingService.class);
+            registered = false;
+        }
     }
 }
 ```
 
-#### 2. Optional Service (`find`)
+Registering the same type twice throws `IllegalStateException`. The flag prevents `onShutdown()` from removing someone
+else's registration after failed initialization. A consumer depends on the provider API as `compileOnly`,
+does not copy the interface into its own JAR, and declares the provider in `dependencies` (required) or `loadAfter` (optional).
+Expected result: the provider initializes first and the consumer receives `"Hello, Alex"`.
 
-Use this when your plugin functions independently and provides optional third-party integrations:
+## 🛫 Resolving a Service
+
+In the consumer's `onInitialize`, with `ServiceManager` and `GreetingService` imported:
 
 ```java
-package com.example.consumer;
-
-import com.avrix.core.ServiceManager;
-import com.avrix.plugins.Plugin;
-import com.avrix.plugins.PluginData;
-import com.example.database.DatabaseService;
-
-public class OptionalConsumerPlugin implements Plugin {
-
-    @Override
-    public void onInitialize(PluginData pluginData) {
-        ServiceManager.find(DatabaseService.class).ifPresent(db -> {
-            db.connect("jdbc:postgresql://localhost:5432/zomboid");
-        });
-    }
-}
+String greeting = ServiceManager.get(GreetingService.class).greet("Alex");
 ```
+
+| Method | Result |
+|---|---|
+| `get(Type.class)` | The object; `IllegalStateException` when absent |
+| `find(Type.class)` | `Optional`, empty when absent |
+| `contains(Type.class)` | Whether registered now; does not guarantee a later `get` |
+| `unregister(Type.class)` | Removes the binding; `true` if it existed |
+
+For optional integration, use `find`, not `contains` + `get`:
+
+```java
+ServiceManager.find(GreetingService.class)
+        .ifPresent(service -> LOGGER.info("{}", service.greet("Alex")));
+```
+
+`LOGGER` is your class's SLF4J logger. Registration does not close resources automatically:
+release them in `onShutdown()`. Do not remove others' registrations or call `ServiceManager.clear()` from a plugin.
+
+`find` cannot supply a missing API: the contract type itself must be available.
+If an optional plugin supplies it, check `isLoaded` first and call the integration through a separate class
+loaded only when the provider is present. Otherwise, `NoClassDefFoundError` may occur before service lookup.
 
 ---
 
-### 🔍 Checking Service Availability
-
-To check if a service type is registered without retrieving an instance, use the `contains` method:
-
-```java
-if (ServiceManager.contains(DatabaseService.class)) {
-    // Use this only when the presence of the service changes your plugin's behavior.
-}
-```
-
----
-
-### 🧹 Unregistering a Service
-
-If you need to remove a service binding at runtime (for example, in tests or when replacing an implementation you own):
-
-```java
-boolean removed = ServiceManager.unregister(DatabaseService.class);
-```
-
-> [!WARNING]
-> `ServiceManager` is a global registry. Do not unregister services owned by the loader or by other plugins unless you
-> control their lifecycle.
-
----
-
-### 🔎 Plugin Lookup and Version Checks
+## 🔎 Plugin Lookup and Version Checks
 
 `PluginManager` exposes convenience lookups for integrations:
 
@@ -190,7 +137,15 @@ boolean removed = ServiceManager.unregister(DatabaseService.class);
   constraint. A missing plugin returns `false`; an invalid constraint throws `IllegalArgumentException`.
 - `getUserPlugins()` returns only plugins backed by a physical JAR, sorted by plugin ID.
 
+Since Avrix 2.7.0, `findPlugin("java")` returns the built-in descriptor of the current JVM,
+and `isLoaded("java", ">=25.0.0")` checks its version
+([version rules](../wiki-quick-start.md#-metadata-reference)).
+
 ```java
+import com.avrix.core.ServiceManager;
+import com.avrix.plugins.PluginData;
+import com.avrix.plugins.PluginManager;
+
 PluginManager plugins = ServiceManager.get(PluginManager.class);
 
 if (plugins.isLoaded("core-api", ">=2.1.0")) {
@@ -207,11 +162,11 @@ for (PluginData plugin : plugins.getUserPlugins()) {
 
 ---
 
-### 🧭 Classpath Conflicts
+## 🧭 Classpath Conflicts
 
 `PluginManager.getClasspathConflicts()` returns immutable `ClasspathConflict` entries sorted by resource path:
 
-```java
+```text
 ClasspathConflict(
         String resourcePath,
         List<String> pluginIds,
@@ -225,5 +180,15 @@ loader (`java.*`, `org.slf4j.*`, `com.avrix.*`, ASM/Mixin, and other loader libr
 infrastructure entries such as `module-info.class` and `META-INF/*`.
 
 The report is diagnostic only: conflicts do not fail loading. The loader writes a bounded `WARN` summary with the first
-10 entries plus the remaining count. The report is cleared at the start of a new `loadPlugins()` run; direct
-`loadPlugin(...)` calls add to the current report.
+10 entries plus the remaining count. Repeated `loadPlugins()` calls retain providers already attached to the classpath;
+direct `loadPlugin(...)` calls add to the same report. A failed initialization does not detach its JAR or free its classes.
+
+## 🔄 Repeated Loading Is Not Hot Reload
+
+An already loaded ID is not initialized again when requested with the same archive identity (real path, metadata, and
+SHA-256). Reusing an attached ID with a different path, metadata, or bytes is rejected, including after a failed attempt.
+Stop the process and restart to replace a plugin; closing the manager does not unload classes. Dependencies are checked
+against versions actually running, not replacement JARs on disk. A later batch cannot reorder entrypoints already run
+or transform target classes already loaded. Avoid replacing archives while the JVM is running.
+
+Direct `loadPlugin(...)` bypasses discovery-time approval: pass only trusted containers.

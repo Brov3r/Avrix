@@ -1,15 +1,16 @@
 [Главная](../wiki-language.md) > [Документация](wiki-main.md) > Быстрый старт
 
-## 🏃 Быстрый старт (Запуск Avrix)
+# 🏃 Быстрый старт (Запуск Avrix)
 
-Во многих аспектах Avrix схож с [FabricMC](https://fabricmc.net/) для Minecraft. Если у вас есть опыт разработки
-модификаций под Fabric, освоить Avrix будет максимально просто.
+[Игрок Steam](#-пользователи-steam-рекомендуется) ·
+[Ручной запуск и сервер](#-ручной-запуск-java--jar--выделенный-сервер) ·
+[Первый плагин](#-быстрый-старт-разработка-плагинов)
 
-### 🎮 Пользователи Steam (рекомендуется)
+## 🎮 Пользователи Steam (рекомендуется)
 
 Рекомендуемый способ установки для Steam — Workshop-мод Avrix.
 
-1. Подпишитесь на Workshop-мод Avrix.
+1. Подпишитесь на [Workshop-мод Avrix](https://steamcommunity.com/sharedfiles/filedetails/?id=3833849848).
 2. Откройте **Steam → Project Zomboid → Свойства → Параметры запуска** и добавьте профиль для вашей платформы:
 
    **Windows (Normal Launch):**
@@ -24,96 +25,88 @@
    -pzexeconfig ../../../workshop/content/108600/3833849848/mods/Avrix/libs/Avrix-linux.json
    ```
 
-   ID Workshop-мода Avrix — `3833849848`
-   ([Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3833849848)).
-
 3. Запустите Project Zomboid через **Normal Launch**.
-4. Включите Workshop-моды с Avrix-плагинами в игровом меню **Mods**. Avrix загружает `jarPlugins` только из
+4. Включите Avrix и Workshop-моды с его плагинами в игровом меню **Mods**. Avrix загружает `jarPlugins` только из
    активных модов. Классическая папка `plugins/` при этом продолжает работать независимо.
+5. Полностью закройте игру и снова используйте **Normal Launch**. Изменения списка активных Java-модов действуют
+   только после перезапуска.
 
-Java-плагины из Workshop-модов требуют подтверждения. На клиенте при политике по умолчанию `prompt` Avrix показывает
-одно Java-окно перед загрузкой плагинов. На выделенном сервере по умолчанию используется `deny-new`; при наличии
-интерактивной консоли можно использовать `prompt`, если задать `-Davrix.plugin.policy=prompt`. Снятая галочка
-означает запрет; нажмите `Apply`, чтобы загрузить одобренные плагины в этом же запуске. Включите `Remember for future launches`, чтобы сохранить выбор для будущих
-запусков. Подробности о хранилище решений и значениях `avrix.plugin.policy` — в
-[Workshop-модах и Java-плагинах](./loader/wiki-workshop.md).
+6. В окне подтверждения разрешите только доверенные Java-плагины и нажмите **Apply**.
+   Снятая галочка означает запрет; **Remember for future launches** сохраняет решения.
+   Одобренные плагины загружаются в этом запуске — ещё один перезапуск не нужен.
+7. Проверьте `logs/avrix-<timestamp>.log`: есть `Starting Avrix Launcher` и строки `Loaded plugin`
+   с ID нужных плагинов. Одна надпись `Avrix mod v...` в игре не подтверждает работу Java-загрузчика.
 
 > [!IMPORTANT]
 > Workshop-профиль работает через обычный нативный лаунчер. Он не работает с Alternate Launch
 > (`ProjectZomboid64.bat` / `start-server.sh`). Поддержка macOS экспериментальная и не проверена, в том числе при
 > ручном запуске через `java -jar`. Примеры не гарантируют работу игры на macOS.
 
-Подробности о формате `jarPlugins`, правилах активных модов и диагностике —
-в [Workshop-модах и Java-плагинах](./loader/wiki-workshop.md).
+Если плагин не появился, см. [диагностику](loader/wiki-workshop.md#-диагностика).
+`-pzexeconfig` — аргумент нативного лаунчера; дополнительные JVM-аргументы идут до разделителя `--` игры.
 
-### 🖥️ Ручной запуск (java -jar / выделенный сервер)
+## 🖥️ Ручной запуск (java -jar / выделенный сервер)
 
 Этот способ предназначен для выделенных серверов, не-Steam установок и разработки. Workshop-мод для него не нужен.
 
-1. ⬇️ Скачайте актуальный релиз `Avrix-Loader-<version>.jar` со
+1. Проверьте `java -version`: нужна Java 25. Скачайте `Avrix-Loader-<version>.jar` со
    страницы [Releases](https://github.com/Brov3r/Avrix/releases) на GitHub.
-2. 📁 Поместите скачанный `.jar` файл в корневую папку клиента или сервера Project Zomboid (например,
+2. Поместите JAR в корневую папку клиента или сервера Project Zomboid (например,
    `C:\Program Files (x86)\Steam\steamapps\common\ProjectZomboid`).
-3. 💡 Перейдите в корневую папку игры и запустите её через терминал (CMD / PowerShell / Bash):
+3. Перейдите в эту папку и запустите Avrix. В PowerShell замените `<version>` версией скачанного файла:
 
-```bash
-java -jar ./Avrix-Loader-<version>.jar
+```powershell
+Set-Location "C:\Path\To\ProjectZomboid"
+java -jar .\Avrix-Loader-<version>.jar
 ```
 
-*Для запуска выделенного сервера без интеграции Steam добавьте аргумент `-nosteam`:*
+4. Для ручной установки доверенного плагина поместите его JAR в `<game-root>/plugins/` и перезапустите процесс.
+   Эта папка загружается **без подтверждения**, независимо от активных игровых модов.
+5. Проверьте старт и ID плагинов в `logs/avrix-<timestamp>.log`.
 
-```bash
-java -jar ./Avrix-Loader-<version>.jar -nosteam
-```
+Клиент или сервер определяется по установке, а не по `-nosteam`. Этот аргумент только отключает Steam.
+На Linux используйте `./Avrix-Loader-<version>.jar`. Настройка `Mods=`, имя сервера и первая выдача разрешений —
+в [разделе сервера](loader/wiki-workshop.md#-выделенный-сервер).
 
-4. ⚙️ **Опционально:** для удобства создайте скрипт запуска `.bat` (Windows) или `.sh` (Linux) с этой командой.
-
-### Параметры запуска
+### ⚙️ Параметры запуска
 
 JVM-параметры указываются до `-jar`, а аргументы загрузчика и игры — после имени JAR:
 
-```bash
-# Подробные логи загрузчика (TRACE, DEBUG, INFO, WARN, ERROR)
-java -Dconsole.level=DEBUG -jar ./Avrix-Loader-<version>.jar
-
-# Явно выбрать установку (рабочий каталог JVM уже должен быть её корнем)
-java -Davrix.game.dir="C:\Path\To\ProjectZomboid" -jar ./Avrix-Loader-<version>.jar
-
-# Сохранить оригинальный вывод консоли Project Zomboid
-java -jar ./Avrix-Loader-<version>.jar --no-redirect-log
-
-# Прерывать запуск при ошибке загрузки плагина или трансформации миксина
-java -jar ./Avrix-Loader-<version>.jar --strict
+```powershell
+java -Dconsole.level=DEBUG -jar .\Avrix-Loader-<version>.jar --strict
 ```
 
-В PowerShell смените каталог командой `Set-Location "C:\Path\To\ProjectZomboid"`, в CMD —
-`cd /d "C:\Path\To\ProjectZomboid"`. На macOS используйте каталог с файлами игры внутри application bundle.
-Свойства `avrix.game.dir` и `user.dir` не меняют рабочую директорию процесса. В IDE задайте её в настройках запуска.
-Относительный каталог плагинов разрешается относительно корня выбранной игры.
+| Параметр | Когда нужен |
+|---|---|
+| `-Dconsole.level=DEBUG` | Подробный вывод; уровни: `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` |
+| `-Davrix.log.dir=...` | Другой каталог логов |
+| `-Davrix.game.dir="C:\Path\To\ProjectZomboid"` | Явный выбор установки |
+| `-Davrix.environment=client` или `server` | Исправить неверное определение стороны |
+| `--no-redirect-log` | Оставить исходный вывод игры, не перенаправляя его в лог Avrix |
+| `--strict` | Останавливать запуск при ошибках плагинов, зависимостей, конфликтов и трансформаций |
 
-`--strict` прерывает запуск при ошибках загрузки плагинов, разрешения зависимостей/конфликтов и трансформации
-миксинов, а также при неизвестном значении `environment` в metadata. Без `--strict` неизвестное значение `environment`
-только предупреждает и трактуется как `both`; неизвестные имена сторон внутри `entrypoints` или `mixins` отклоняются
-даже без `--strict`, поэтому манифест с неизвестной стороной не загружается. Остальные предупреждения metadata
-ограничены неизвестными ключами верхнего уровня, дубликатами в `loadBefore`/`loadAfter` и пустыми элементами списков.
-Дубликаты YAML-ключей всегда отклоняются; если проверку дубликатов нельзя включить, разбор завершается ошибкой.
+Рабочий каталог процесса **должен быть корнем выбранной игры**. `avrix.game.dir` и `user.dir` его не меняют;
+в IDE задайте working directory отдельно. Относительный каталог плагинов разрешается от корня игры.
+Альтернативы для пути: `-Dzomboid.dir`, `AVRIX_GAME_DIR`, `ZOMBOID_DIR`; для стороны — `AVRIX_ENVIRONMENT`.
+Обычно сторона определяется автоматически: сначала по `mainClass` в `ProjectZomboid64.json`, затем по файлам установки.
 
-Объявления миксинов проверяются до регистрации. Ошибка регистрации, которая могла оставить частичное состояние
-трансформера, или ошибка entrypoint после регистрации любых миксинов прерывает запуск даже без `--strict`:
-безопасно откатить такие изменения нельзя. Фатальные ошибки JVM, например `VirtualMachineError`, не считаются
-обычными ошибками плагинов.
+### 🧯 Ошибки и логи
 
-Каталог игры также можно задать переменной окружения `AVRIX_GAME_DIR` (или `ZOMBOID_DIR`) либо JVM-свойством
-`-Dzomboid.dir`. Avrix определяет клиент или выделенный сервер по метаданным и файлам установки: приоритет имеет
-`mainClass` в `ProjectZomboid64.json`, затем launch-скрипты (`StartServer*`, `start-server.sh`), платформенные
-маркеры, раскладка `java/` и `natives/`, Steam app manifest и, в последнюю очередь, имя каталога. Флаг окружения
-не требуется, но можно явно задать `-Davrix.environment=client|server` (или `AVRIX_ENVIRONMENT`).
+Без `--strict` обычные ошибки плагинов логируются, и загрузчик по возможности продолжает работу.
+Ошибка регистрации, оставившая небезопасное состояние Mixin, или ошибка entrypoint после регистрации любых
+миксинов останавливает запуск **в любом режиме**. Фатальные ошибки JVM не считаются обычными ошибками плагина.
 
-Avrix записывает отдельный ротируемый лог `logs/avrix-<timestamp>.log` на каждый запуск. В рамках запуска файлы
-ротируются по 10 MB и хранятся 7 дней, а общий размер логов ограничен 1 GB; файлы предыдущих запусков удаляются по
-тем же лимитам возраста и размера при старте. Каталог логов можно переопределить через `-Davrix.log.dir=...`.
-Порог вывода в консоль задаётся через `-Dconsole.level`, а файловый appender сохраняет сообщения уровня `DEBUG` и
-выше.
+Неизвестный `environment` в metadata даёт предупреждение и `both`, а при `--strict` — ошибку.
+Ошибочная структура metadata, неизвестные стороны в `entrypoints`/`mixins` и повторные YAML-ключи всегда отклоняются.
+Неизвестные ключи верхнего уровня, повторные `loadBefore`/`loadAfter` и пустые элементы списков дают предупреждения.
+
+- Каждый запуск пишет `logs/avrix-<timestamp>.log`: ротация по 10 MB, хранение 7 дней, общий лимит 1 GB.
+  Старые запуски очищаются по тем же лимитам при старте.
+- Файл сохраняет `DEBUG` и выше; `-Dconsole.level=TRACE` добавляет TRACE только в консоль.
+- `[stack]` — продолжение исключения, а не отдельный сбой. Другие префиксы к перенаправленным сообщениям не добавляются.
+- Перенаправленный текст читается в кодировке источника. Очень длинная строка может выводиться частями, без потери текста.
+- `[Avrix logging ERROR]` означает сбой самого логирования: проверьте место и права записи, файл может быть неполным.
+  Для сравнения с исходным выводом используйте `--no-redirect-log`.
 
 ---
 
@@ -130,90 +123,47 @@ my-plugin
 old-mod.jar
 ```
 
-Отключённые плагины пропускаются и попадают в отчёт со статусом `SKIPPED`. Флаг `--strict` заставляет загрузчик
-прерывать запуск при ошибке загрузки плагина. Этот же список действует и для плагинов, найденных в активных
-Workshop- или локальных модах через `jarPlugins`.
-
----
-
-## 🧪 Запуск из IDE
-
-В Gradle-сборке предусмотрены две задачи для разработки:
-
-```bash
-./gradlew runClient
-./gradlew runServer
-```
-
-Задачи ищут типовые пути установки Steam в Windows и Linux; поиск путей macOS экспериментальный.
-Запуск игры на macOS не проверен. Если игра установлена в другом месте, переопределите путь:
-
-```bash
-# Свойства Gradle
-./gradlew runClient -PpzClientDir="C:\Program Files (x86)\Steam\steamapps\common\ProjectZomboid"
-./gradlew runServer -PpzServerDir="C:\Program Files (x86)\Steam\steamapps\common\Project Zomboid Dedicated Server"
-
-# Переменные окружения
-PZ_CLIENT_DIR=/path/to/ProjectZomboid ./gradlew runClient
-PZ_SERVER_DIR=/path/to/ProjectZomboidDedicatedServer ./gradlew runServer
-```
-
-`runServer` оставляет стандартный ввод подключённым, чтобы команды сервера можно было вводить из терминала. В macOS
-`runClient` также добавляет `-XstartOnFirstThread`, который требуется оконной подсистеме клиента.
-
-`./gradlew check` включает тесты, проверку Javadoc и `smokeTest` собранного fat JAR и дочернего процесса подтверждения
-в headless-режиме. CI выполняется на Windows и Linux. Эти проверки не подтверждают запуск реальной игры или работу на macOS.
+Список действует для `plugins/` и для `jarPlugins` активных модов. После изменения перезапустите процесс:
+отключённые плагины получат статус `SKIPPED` в отчёте загрузки.
 
 ---
 
 ## 💻 Быстрый старт (Разработка плагинов)
 
-Минимальная рекомендуемая структура проекта плагина для Avrix:
+Установите **JDK 25** и Gradle с поддержкой Java 25. Для этого примера не нужны классы игры,
+Shadow или тестовые библиотеки.
+
+### 📁 1. Создайте проект
 
 ```text
 ExamplePlugin/
-├── .gitignore
-├── README.md
 ├── build.gradle
 ├── settings.gradle
-├── libs/
-│   ├── projectzomboid.jar            # Игровые классы
-│   └── Avrix-Loader-<version>.jar    # Загрузчик и API плагинов
 └── src/
-    ├── main/
-    │   ├── java/com/example/exampleplugin/
-    │   │   ├── ExamplePlugin.java      # Точка входа (implements Plugin)
-    │   │   ├── ExampleMixin.java       # Класс трансформации (Миксин)
-    │   │   └── ...
-    │   └── resources/
-    │       ├── metadata.yml            # Метаданные плагина
-    │       ├── icon.png                # Иконка (опционально)
-    │       └── ...
-    └── test/
-        └── java/com/example/exampleplugin/
-            └── ...
+    └── main/
+        ├── java/com/example/exampleplugin/ExamplePlugin.java
+        └── resources/
+            ├── metadata.yml
+            └── icon.png
 ```
 
-Чтобы распространять готовый плагин через Steam Workshop, см.
-[Workshop-моды и Java-плагины](./loader/wiki-workshop.md).
+`settings.gradle`:
 
----
+```groovy
+rootProject.name = 'ExamplePlugin'
+```
 
-### `build.gradle`
+### 🧱 2. Настройте `build.gradle`
 
-Минимальная production-ready конфигурация сборки на базе Gradle Groovy DSL и плагина ShadowJar:
+Замените `vX.Y.Z` реальным совместимым тегом Avrix, доступным в JitPack, сохранив ведущую `v`.
 
 ```groovy
 plugins {
     id 'java'
-    id 'com.gradleup.shadow' version '9.6.1'
 }
 
 group = 'com.example'
 version = '1.0.0'
-
-def baseArchiveName = "ExamplePlugin"
-def buildPath = System.getenv('BUILD_PATH') ?: layout.buildDirectory.get().asFile
 
 java {
     toolchain {
@@ -223,127 +173,46 @@ java {
 
 repositories {
     mavenCentral()
+    maven { url = uri('https://jitpack.io') }
 }
 
 dependencies {
-    // Compile-only: provided by the game and loader at runtime, so they are not shaded.
-    compileOnly(fileTree(dir: 'libs', include: '*.jar'))
-    compileOnly 'net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7'
-    compileOnly 'io.github.llamalad7:mixinextras-common:0.5.5'
-
-    testImplementation platform('org.junit:junit-bom:6.1.3')
-    testImplementation 'org.junit.jupiter:junit-jupiter'
-    testImplementation 'org.assertj:assertj-core:3.27.7'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
-
-test {
-    useJUnitPlatform()
-}
-
-processResources {
-    filteringCharset = 'UTF-8'
-    filesMatching('**/metadata.yml') {
-        filter { String line -> line.replace('%PLUGIN_VERSION%', project.version.toString()) }
-    }
-}
-
-shadowJar {
-    archiveBaseName.set(baseArchiveName)
-    archiveClassifier.set('')
-    destinationDirectory.set(file(buildPath))
-
-    mergeServiceFiles()
-
-    manifest {
-        attributes(
-                'Implementation-Title': baseArchiveName,
-                'Implementation-Version': project.version.toString(),
-                'Implementation-Vendor': 'ExampleAuthor'
-        )
-    }
+    // Supplied by Avrix at runtime; do not bundle it.
+    compileOnly 'com.github.Brov3r:Avrix:vX.Y.Z'
 }
 ```
 
----
+Если обращаетесь к классам игры, добавьте только нужные игровые JAR как `compileOnly files(...)`.
+Не включайте Avrix, игру, SLF4J, Mixin или MixinExtras в свой JAR.
 
-### `metadata.yml`
+### 📝 3. Добавьте `metadata.yml`
 
-Манифест метаданных, размещаемый в папке `src/main/resources/metadata.yml`:
+**Схема 2 — основная и рекомендуемая для новых плагинов.** Схема 1 поддерживается только для обратной совместимости;
+существующие манифесты можно оставить без изменений.
+
+Создайте `src/main/resources/metadata.yml`; Gradle поместит его в корень JAR:
 
 ```yaml
-schema: 1                                # Версия спецификации схемы метаданных
-id: "example-plugin"                     # Уникальный ID плагина
-name: "Example Plugin"                   # Человекочитаемое имя
-version: "%PLUGIN_VERSION%"              # Версия плагина в формате SemVer (подставляется через Gradle)
-description: "Plugin for Project Zomboid" # Краткое описание
-environment: "*"                         # Целевое окружение: "*", "both", "server" или "client"
-license: "MIT"                           # Лицензия (например, MIT, Apache-2.0, PROPRIETARY)
-authors:
-  - "YourName"
-contacts:
-  - "https://github.com/YourName/ExamplePlugin"
-  - "contact@example.com"
-# Указывайте ограничения версий только если плагину нужен конкретный API или сборка игры.
-dependencies:
-  avrix-loader: "*"
-  project-zomboid: "*"
-loadBefore: # Загрузка перед указанными ID; "*" — перед всеми плагинами, когда это возможно.
-  - "*"
-loadAfter: # Загрузка после указанных ID.
-  - "plugin-id"
-entrypoint: "com.example.exampleplugin.ExamplePlugin" # (Опционально) Полный FQCN точки входа
-mixins:
-  - "com.example.exampleplugin.ExampleMixin"          # (Опционально) Список классов миксинов
-conflicts: # (Опционально) ID плагинов, несовместимых с этим плагином
-  - "legacy-plugin"
+schema: 2
+id: "example-plugin"
+name: "Example Plugin"
+version: "1.0.0"
+environment: "*"
+entrypoints:
+  main:
+    - "com.example.exampleplugin.ExamplePlugin"
 ```
 
-`schema` обязателен и выбирает формат манифеста: схема 1 использует `1`, схема 2 — `2` (см. ниже). `version`
-должен быть корректной SemVer-строкой, а идентификаторы `avrix-loader` и `project-zomboid` зарезервированы за
-загрузчиком и игровым провайдером. Всегда заключайте `version` и ограничения зависимостей в кавычки
-(`"1.10.0"`, `">=1.2.0"`), чтобы YAML не преобразовал их в числа. Секция
-`dependencies` должна быть map'ой «ID плагина → ограничение»; списочный синтаксис не поддерживается. Если плагин
-зависит от инициализации другого плагина, укажите зависимость или `loadAfter`. Неизвестные идентификаторы в
-`loadBefore` / `loadAfter` выводятся как предупреждения, потому что указанный плагин может быть опциональным. Чтобы
-потребовать минимальную версию загрузчика или игры, объявите ограничение для `avrix-loader` или `project-zomboid`
-соответственно. Элементы `mixins` — это полные имена классов миксинов (FQCN), а не пути к ресурсам. ID плагинов в
-`metadata.yml` должны соответствовать `[a-z0-9][a-z0-9._-]{0,63}`; ID с заглавными буквами или пробелами
-отклоняются. Поле `conflicts` объявляет ID плагинов, несовместимых с этим плагином. Достаточно объявления с одной
-стороны, но все ID, включая ссылки в `conflicts`, должны быть в каноническом нижнем регистре; ссылки с заглавными
-буквами отклоняются. Конфликты с неустановленными плагинами игнорируются. В обычном режиме обнаруженный конфликт
-выводится как предупреждение; под `--strict` разрешение порядка загрузки прерывается. Некритичные предупреждения
-metadata выводятся, но не прерывают разбор; ошибки schema, ID, версии, entrypoint, mixin и структуры зависимостей
-всегда являются фатальными. Для
-descriptor'а игрового провайдера `entrypoint` означает главный класс игры, а не реализацию `Plugin`; у descriptor'а
-загрузчика поле пустое. Разбор манифеста выбирается по `schema`: поддерживаются только схемы `1` и `2`, любое другое
-значение отклоняется.
+**🖼️ Иконка (необязательно).** Добавьте `src/main/resources/icon.png`: Gradle поместит её в корень JAR
+рядом с `metadata.yml`. Стандартная конфигурация Avrix распознаёт её по имени; поле `icon:` в YAML не добавляют.
 
-### Очистка отображаемого текста
+`PluginData.getPluginIconURI()` возвращает URI иконки, а `openIconStream()` открывает её для чтения.
+Если иконки нет, оба метода возвращают `Optional.empty()`. Полученный поток нужно закрыть, например через
+try-with-resources; при ошибке открытия `openIconStream()` выбрасывает `IOException`.
 
-Поля metadata, предназначенные для показа, очищаются перед выводом в логи, approval UI и консоль. `name`, `authors`,
-`contacts` и `license` приводятся к однострочному тексту, а `description` сохраняет переводы строк и табуляцию;
-последовательности CRLF и одиночный CR нормализуются в LF. Управляющие символы ISO (включая ESC), управляющие символы
-двунаправленного текста и разделители строк/абзацев Unicode удаляются или заменяются пробелами. Значения `name` и
-`author`, прочитанные из `mod.info`, очищаются так же. Поэтому approval UI и консольные запросы показывают очищенные
-имена, авторов и названия источников.
+### ☕ 4. Добавьте точку входа
 
-Идентификаторы и машиночитаемые значения не очищаются: `id`, `version`, entrypoints, миксины, хэши SHA-256 и пути
-файловой системы сохраняются без изменений и проверяются отдельно. Mod ID, прочитанный из `mod.info`, показывается в
-консольном и оконном approval frontend через безопасное display-представление (управляющие символы, bidi и ESC
-удаляются), а identity-значение `modId` для approval store, протокола и поиска `previousHash` не меняется. Plugin ID
-уже проходит валидацию, поэтому повторно не очищается.
-
-> [!NOTE]
-> Очистка предназначена для корректного отображения, а не является границей безопасности. Плагины по-прежнему
-> выполняют произвольный Java-код.
-
----
-
-### `ExamplePlugin.java` (Точка входа)
-
-Плагин схемы 1 может иметь одну точку входа, реализующую интерфейс `Plugin` (либо не иметь ее вовсе, если плагин
-выполняет роль чистой библиотеки или набора миксинов):
+Файл `src/main/java/com/example/exampleplugin/ExamplePlugin.java`:
 
 ```java
 package com.example.exampleplugin;
@@ -375,7 +244,85 @@ public class ExamplePlugin implements Plugin {
 }
 ```
 
-### Жизненный цикл плагина
+### 📦 5. Соберите и проверьте
+
+В корне проекта выполните `gradle wrapper`, затем:
+
+```powershell
+.\gradlew.bat build
+```
+
+Результат — `build/libs/ExamplePlugin-1.0.0.jar`. При остановленной игре скопируйте его в
+`<game-root>/plugins/`, затем запустите игру через Avrix.
+В логе должны появиться `Example Plugin [example-plugin] v1.0.0 initialized successfully!`
+и `Loaded plugin` с `example-plugin@1.0.0`.
+
+Для обновления остановите процесс, замените JAR и запустите снова: hot reload нет.
+Дальше: [миксины](loader/wiki-mixin.md), [сервисы](loader/wiki-services.md),
+[публикация в Workshop](loader/wiki-workshop.md#-структура-мода-с-плагином).
+
+Справочник ниже: [metadata](#-справочник-metadata) · [lifecycle](#-жизненный-цикл-плагина) ·
+[стороны и схема 2](#-метаданные-с-учётом-стороны-schema-2).
+
+## 📝 Справочник metadata
+
+Обе схемы требуют `schema`, `id`, `name` и SemVer-строку `version`.
+Версии и ограничения заключайте в кавычки. При изменении версии в Gradle обновляйте и `metadata.yml`;
+в минимальном примере автоматической подстановки нет.
+
+| Поле | Правило |
+|---|---|
+| `schema` | `2` — основная и рекомендуемая; `1` — только для обратной совместимости |
+| `id` и ссылки на ID | `[a-z0-9][a-z0-9._-]{0,63}`, без заглавных букв и пробелов |
+| `environment` | `"*"` / `"both"` (по умолчанию), `"client"` или `"server"`; фильтрует весь плагин |
+| `entrypoints` | Списки классов `Plugin` в `main` / `client` / `server`; нужен доступный конструктор без аргументов. Для библиотеки/набора миксинов секцию можно опустить |
+| `mixins` | Списки имён классов (FQCN) в `common` / `client` / `server`, не пути к `.mixins.json`; см. [пример](loader/wiki-mixin.md) |
+| `description`, `license`, `authors`, `contacts` | Необязательные описание, лицензия и списки авторов/контактов |
+
+`avrix-loader`, `project-zomboid` и `java` — зарезервированные ID, их нельзя присвоить своему плагину.
+Для требований к загрузчику, игре или текущей JVM задайте обычные зависимости:
+
+```yaml
+dependencies:
+  avrix-loader: ">=2.7.0"
+  project-zomboid: ">=42.21.0"
+  java: ">=25.0.0"
+  core-api: ">=1.2.0"
+loadAfter: ["optional-plugin"]
+conflicts: ["legacy-plugin"]
+```
+
+`java` доступен с Avrix 2.7.0 и означает **JVM, выполняющую загрузчик**, а не JDK из `PATH`.
+Версия берётся из `Runtime.version()` как `feature.interim.update`:
+`25.0.4.1+...` → `25.0.4`, `25` → `25.0.0`. Формат зависимости одинаков в обеих схемах metadata.
+
+Для диапазона от Java 25 до Java 27 (не включая 27) используйте `java: ">=25.0.0 & <27.0.0"`:
+`&` объединяет обе границы.
+
+### 🔗 Зависимости и порядок
+
+- `dependencies` — map «ID → ограничение SemVer», не список. Зависимость обязательна и запускается перед потребителем.
+  В обеих схемах пустое значение, `null` и `~` означают **обязательную любую версию**, как `"*"`.
+  Пустая строка `""` недопустима.
+- `loadBefore` / `loadAfter` задают порядок, но не требуют установки указанного плагина.
+  Неизвестный ID даёт предупреждение.
+- `"*"` в порядке — пожелание загрузиться раньше/позже всех. Оно уступает зависимостям, в том числе транзитивным,
+  и явному порядку. Явные циклы — ошибка; два направления `"*"` одновременно недопустимы.
+- `conflicts` — список несовместимых ID; достаточно объявления с одной стороны.
+  Отсутствующий ID игнорируется, установленный конфликт даёт предупреждение, а с `--strict` останавливает разрешение порядка.
+  Это не [дубликаты классов](loader/wiki-services.md#-конфликты-classpath).
+
+### 🧼 Отображаемый текст
+
+Имена, авторы, контакты и лицензия выводятся одной строкой; описание сохраняет переводы строк и табуляцию.
+Управляющие символы, ESC и bidi-форматирование удаляются или заменяются пробелами; CR/CRLF приводятся к LF.
+Это касается и отображаемых значений `mod.info`, но не меняет identity Mod ID.
+ID плагинов, версии, классы, хэши и пути проверяются отдельно, а не «исправляются» для отображения.
+Такая очистка не делает Java-код безопасным.
+
+<a id="жизненный-цикл-плагина"></a>
+
+## 🔄 Жизненный цикл плагина
 
 `Plugin` предоставляет два callback'а жизненного цикла:
 
@@ -397,39 +344,40 @@ public class ExamplePlugin implements Plugin {
 Завершение идёт строго в обратном порядке: для каждого плагина в обратном топологическом порядке сначала
 entrypoint'ы активной стороны в обратном порядке объявления, затем `main` в обратном порядке объявления.
 
-`PluginData` хранит неизменяемый снапшот обработчиков (`Plugin`). Во время `onInitialize` `instances()` содержит
-уже созданные обработчики, включая текущий (текущий добавляется до вызова его callback'а); снапшот фиксируется в
-момент callback'а, поэтому более ранний callback не видит обработчики, созданные позже. После завершения загрузки сохранённый дескриптор содержит все
-активные обработчики. `instance()` возвращает первый успешно созданный обработчик или `null`; `getPluginInstance()`
-— то же значение в виде `Optional<Plugin>`. Оба метода дают legacy-представление одного обработчика и для второго
-и последующих entrypoint'ов не обязаны указывать на текущий. Список всех обработчиков возвращает только
-`instances()`; используйте его для плагинов с несколькими entrypoint'ами. У плагинов без entrypoint'ов (только
-библиотека или миксины) снапшот пуст, и первого обработчика нет.
+Если один entrypoint завершается ошибкой, уже созданные обработчики этого плагина получают `onShutdown()`
+в обратном порядке; плагин не считается загруженным.
 
-```java
-@Override
-public void onInitialize(PluginData pluginData) {
-    // Захват ресурсов и регистрация сервисов.
-}
+`PluginData` — неизменяемый снапшот, а не обновляемый список обработчиков:
 
-@Override
-public void onShutdown() {
-    // Освобождение ресурсов, принадлежащих плагину.
-}
-```
+| Метод | Что возвращает |
+|---|---|
+| `instances()` в callback | Уже созданные обработчики, включая текущий; более поздние не добавятся в этот снапшот |
+| `instances()` у итогового дескриптора | Все активные обработчики плагина |
+| `instance()` / `getPluginInstance()` | Первый созданный обработчик (`null` / пустой `Optional`, если нет); не обязательно текущий |
 
-Если плагин регистрирует сервис, отмените регистрацию в `onShutdown()`; никогда не удаляйте сервисы загрузчика или
-других плагинов. Интеграции могут получить результаты последней попытки через `PluginManager.getLoadResults()` —
+У библиотеки или набора миксинов без entrypoint'ов список пуст.
+
+Правила владения сервисами — в [разделе сервисов](loader/wiki-services.md).
+Интеграции могут получить результаты последней попытки через `PluginManager.getLoadResults()` —
 неизменяемый список `PluginLoadResult` со статусами `LOADED`, `FAILED` и `SKIPPED`. `PluginManager.close()` завершает
 загруженные плагины в обратном порядке и вызывается загрузчиком автоматически при остановке JVM.
 
-### Каталог данных плагина
+### 💾 Каталог данных плагина
 
-`PluginData.getDataDirectory()` возвращает записываемый каталог, закреплённый за плагином: `<pluginsDir>/<plugin-id>`.
+`PluginData.getDataDirectory()` возвращает записываемый каталог плагина, обычно `<pluginsDir>/<plugin-id>`.
 Путь абсолютный и нормализованный. Каталог создаётся лениво при первом вызове, а не при подключении архива, поэтому
 плагин, который его не запрашивает, ничего не создаёт. Все entrypoint'ы одного плагина получают один и тот же путь.
 Для synthetic- и core-дескрипторов возвращается `Optional.empty()`. Если создать каталог не удалось, метод выбрасывает
 `UncheckedIOException`.
+
+Получайте путь через API, а не составляйте самостоятельно:
+
+- Конфликтующие ID используют `<pluginsDir>/.avrix-data/id-<hex>` (UTF-8 ID в hex).
+  Это ID с завершающей точкой, имена устройств Windows с расширениями или без, `disabled.txt`,
+  ID с окончанием `.jar` или настроенным расширением архивов. Правило одинаково на всех ОС.
+- Старые данные не переносятся автоматически. Сохраните копию, проверьте владельца данных и перенесите их
+  при остановленной игре.
+- Управляемые каталоги данных не могут быть симлинками или junction.
 
 ```java
 import java.io.IOException;
@@ -455,18 +403,17 @@ public void onInitialize(PluginData pluginData) {
 
 ---
 
-### Метаданные с учётом стороны (schema 2)
+## 🌓 Метаданные с учётом стороны (schema 2)
 
-Схема 2 позволяет одному JAR объявить разные entrypoint'ы и миксины для клиента и выделенного сервера. Схема 1 не
-меняется: существующий манифест сохраняет единственный `entrypoint`, плоский список `mixins` и прежнее поведение.
+В схеме 2 один JAR может объявлять общие и отдельные клиентские/серверные entrypoint'ы и миксины:
 
 ```yaml
 schema: 2
 id: "example-dual-side"
 name: "Example Dual-Side Plugin"
-version: "%PLUGIN_VERSION%"
+version: "1.0.0"
 description: "Shared, client-only, and server-only code in one plugin"
-environment: "*"                         # Фильтрует плагин целиком: "*"/"both", "client" или "server"
+environment: "*" # Filters the entire plugin: "*"/"both", "client", or "server"
 
 entrypoints:
   main:
@@ -492,8 +439,9 @@ mixins:
   плагину загрузиться на клиенте, поэтому его `entrypoints.client` и `mixins.client` никогда не выполняются.
 - Если активное окружение — `both` или `auto`, активны только объявления `main`/`common`; списки `client` и
   `server` пропускаются.
-- Схема 2 также принимает поля схемы 1 как сокращения: одиночный `entrypoint` — это один элемент
-  `entrypoints.main`, а список `mixins` — это `mixins.common`.
+- Для обратной совместимости схема 1 сохраняет одиночный `entrypoint` (строка; можно опустить или задать `""`)
+  и плоский список `mixins`; секция `entrypoints` и map `mixins` в ней не допускаются.
+  Схема 2 также принимает эти старые формы как сокращения для `entrypoints.main` и `mixins.common`.
 - Одновременное объявление `entrypoint` и `entrypoints` недопустимо.
 - Неизвестные имена сторон внутри `entrypoints` или `mixins` отклоняются: для entrypoints допустимы только
   `main`/`client`/`server`, для mixins — `common`/`client`/`server`.
@@ -505,65 +453,13 @@ mixins:
 представление схемы 1: `entrypoint()` возвращает первый основной entrypoint, а `mixins()` — общий список
 (`mixins.common`); для схемы 1 это исходные одиночный entrypoint и плоский список.
 
-Классы миксинов используют стандартный шаблон `@Mixin` из раздела
-[Трансформация байт-кода и миксины](./loader/wiki-mixin.md). `ExamplePlugin` повторяет шаблон, показанный выше. Два
-класса для конкретных сторон выглядят так:
-
-```java
-package com.example.exampleplugin.client;
-
-import com.avrix.plugins.Plugin;
-import com.avrix.plugins.PluginData;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-/**
- * Client-side entrypoint declared under {@code entrypoints.client}.
- */
-public final class ExampleClientPlugin implements Plugin {
-    private static final Logger LOGGER = LoggerFactory.getLogger(ExampleClientPlugin.class);
-
-    /**
-     * Initializes client-only features.
-     *
-     * @param pluginData plugin metadata and archive access
-     */
-    @Override
-    public void onInitialize(PluginData pluginData) {
-        LOGGER.info("Client-only initialization for [{}]", pluginData.id());
-    }
-}
-```
-
-```java
-package com.example.exampleplugin.server;
-
-import com.avrix.plugins.Plugin;
-import com.avrix.plugins.PluginData;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-/**
- * Server-side entrypoint declared under {@code entrypoints.server}.
- */
-public final class ExampleServerPlugin implements Plugin {
-    private static final Logger LOGGER = LoggerFactory.getLogger(ExampleServerPlugin.class);
-
-    /**
-     * Initializes server-only features.
-     *
-     * @param pluginData plugin metadata and archive access
-     */
-    @Override
-    public void onInitialize(PluginData pluginData) {
-        LOGGER.info("Server-only initialization for [{}]", pluginData.id());
-    }
-}
-```
+Это шаблон: создайте каждый объявленный класс или уберите ненужный список.
+Все entrypoint'ы используют тот же `Plugin.onInitialize(PluginData)`, что и минимальный пример.
+Не обращайтесь к клиентским классам из общего или серверного кода.
 
 С `loadAfter: ["core"]`, `entrypoints.main: [A, B]` и `entrypoints.client: [C]` клиентский запуск инициализирует
 `core`, затем A, B и C; при завершении вызываются C, B и A в обратном порядке. Полные правила пакетной
-инициализации — в разделе [Жизненный цикл плагина](#жизненный-цикл-плагина).
+инициализации — в разделе [Жизненный цикл плагина](#-жизненный-цикл-плагина).
 
 Эти списки лишь распределяют код по сторонам в рамках одного пакета инициализации. Это не фазы entrypoint'ов
 `preLaunch` из Fabric: Avrix не добавляет `preLaunch` или пользовательские типы entrypoint'ов, а клиентские
@@ -574,54 +470,15 @@ public final class ExampleServerPlugin implements Plugin {
 
 ---
 
-### `ExampleMixin.java` (Трансформация байт-кода)
+## 🧪 Запуск из IDE
 
-Avrix использует среду SpongePowered Mixin, поддерживаемую FabricMC, и включает MixinExtras. Классы миксинов плагина
-используют стандартные аннотации Mixin:
+В репозитории **самого Avrix**, не в минимальном проекте плагина:
 
-```java
-package com.example.exampleplugin.mixin;
-
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-
-/**
- * Миксин для {@code zombie.Lua.LuaEventManager}.
- */
-@Mixin(targets = "zombie.Lua.LuaEventManager")
-public class LuaEventManagerMixin {
-
-    /**
-     * Вставляет логику в начало (HEAD) метода triggerEvent(String).
-     *
-     * @param eventName имя события Lua
-     * @param callback  колбэк инъекции
-     */
-    @Inject(method = "triggerEvent(Ljava/lang/String;)V", at = @At("HEAD"))
-    private void onTriggerEvent(String eventName, CallbackInfo callback) {
-        System.out.printf("Intercepted Lua event trigger: [%s]%n", eventName);
-    }
-}
+```powershell
+.\gradlew.bat runClient -PpzClientDir="C:\Path\To\ProjectZomboid"
+.\gradlew.bat runServer -PpzServerDir="C:\Path\To\Project Zomboid Dedicated Server"
 ```
 
-Держите миксины в отдельном пакете, в котором нет целевых классов. Это стандартное требование Mixin. Аннотации
-MixinExtras, например `@WrapOperation` и `@ModifyExpressionValue`, также доступны.
-
-Элементы `mixins` — это полные имена классов миксинов (FQCN), а не пути к файлам конфигурации. Регистрация
-выполняется при пакетной подготовке, до запуска любого entrypoint.
-
----
-
-## 📊 Бенчмарк производительности
-
-В проект встроен лёгкий сравнительный бенчмарк без JMH и дополнительных зависимостей:
-
-```bash
-./gradlew benchmark
-```
-
-Он измеряет разрешение зависимостей, загрузку плагинов только с метаданными, загрузку реалистичных плагинов с
-entrypoint и ресурсами JAR, а также загрузку классов с применением миксинов. Сравнивайте результаты на одной машине;
-это не абсолютные гарантии производительности. Задача `benchmark` намеренно не входит в `check`.
+Без свойств задачи ищут типовые Steam-пути Windows/Linux. Альтернатива — переменные `PZ_CLIENT_DIR` /
+`PZ_SERVER_DIR`. `runServer` оставляет ввод для команд сервера. Поиск путей macOS и запуск на ней не проверены;
+`runClient` добавляет `-XstartOnFirstThread`.

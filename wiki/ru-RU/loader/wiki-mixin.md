@@ -1,6 +1,6 @@
 [Главная](../../wiki-language.md) > [Документация](../wiki-main.md) > Миксины
 
-## ⚡ Трансформация байт-кода и Миксины
+# ⚡ Трансформация байт-кода и Миксины
 
 Avrix использует среду SpongePowered Mixin, поддерживаемую [FabricMC](https://github.com/FabricMC/Mixin), и включает
 [MixinExtras](https://github.com/LlamaLad7/MixinExtras). Классы миксинов регистрируются из метаданных плагина; файл
@@ -8,86 +8,100 @@ Avrix использует среду SpongePowered Mixin, поддержива�
 
 ---
 
-### Поддерживаемые аннотации
+## 🧰 Поддерживаемые аннотации
 
 Миксины плагинов используют стандартные аннотации SpongePowered Mixin (`@Mixin`, `@Inject`, `@Overwrite`,
-`@Redirect`, `@Accessor` и другие). Аннотации MixinExtras, например `@WrapOperation`, `@ModifyExpressionValue`,
-`@Local` и `@Share`, также поддерживаются.
+`@Redirect`, `@Accessor`, `@Invoker`, `@ModifyArgs` и другие). Аннотации MixinExtras, например `@WrapOperation`,
+`@ModifyExpressionValue`, `@Local` и `@Share`, также поддерживаются.
+
+Перечисляйте accessor/invoker-интерфейсы в списках `mixins` как обычные миксины, включая интерфейсы со static-методами.
+Зарегистрированные в Mixin синтетические классы, например обёртки аргументов
+`@ModifyArgs` и перенесённые анонимные классы, создаются по запросу; сгенерированные имена не нужно добавлять в metadata.
 
 ---
 
-### Подключение зависимостей в `build.gradle`
+## 🧱 Зависимости в `build.gradle`
 
-Чтобы компилировать аннотации миксинов в плагине, подключите зависимости как compile-only:
-
-```groovy
-dependencies {
-    // Предоставляются загрузчиком во время выполнения.
-    compileOnly 'net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7'
-    compileOnly 'io.github.llamalad7:mixinextras-common:0.5.5'
-}
-```
-
-Не включайте эти библиотеки в JAR плагина. Загрузчик предоставляет их сам и направляет их пакеты в единственную
-runtime-копию.
+Зависимость Avrix из [минимального проекта](../wiki-quick-start.md#-быстрый-старт-разработка-плагинов), подключённая
+как `compileOnly`, — fat JAR: Mixin и MixinExtras с их аннотациями уже внутри. Для этого примера отдельные
+зависимости не нужны. Не включайте эти библиотеки в свой плагин: во время работы их предоставляет Avrix.
 
 ---
 
-### Регистрация миксинов в плагине
+## 🧪 Рабочий пример без классов игры
 
-В манифесте схемы 1 перечислите классы миксинов в файле `metadata.yml`:
+Начните с [минимального плагина](../wiki-quick-start.md#-быстрый-старт-разработка-плагинов).
+Добавьте в его `metadata.yml` схемы 2:
 
 ```yaml
 mixins:
-  - "com.example.myplugin.mixin.PlayerMixin"
-  - "com.example.myplugin.mixin.InventoryMixin"
+  common:
+    - "com.example.exampleplugin.mixin.GreetingMixin"
 ```
 
-Элементы списка — это полные имена классов миксинов (FQCN), а не пути к файлам конфигурации. Каждый класс должен
-иметь аннотацию `@Mixin` хотя бы с одной целью:
+Создайте `src/main/java/com/example/exampleplugin/target/Greeting.java`:
 
 ```java
-package com.example.myplugin.mixin;
+package com.example.exampleplugin.target;
 
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-
-@Mixin(targets = "zombie.characters.IsoPlayer")
-public class PlayerMixin {
-
-    @Inject(method = "update", at = @At("HEAD"))
-    private void onUpdate(CallbackInfo callback) {
-        // Пользовательская логика.
+/**
+ * Demonstration target kept outside the mixin package.
+ */
+public final class Greeting {
+    /**
+     * Builds the original greeting.
+     *
+     * @param name player name
+     * @return original greeting text
+     */
+    public String getGreeting(String name) {
+        return "Hello, " + name;
     }
 }
 ```
 
-Держите миксины в отдельном пакете, в котором нет целевых классов. Mixin считает все классы пакета миксинов частью
-этого пакета, поэтому смешивать цели и миксины в одном пакете нельзя.
+Создайте `src/main/java/com/example/exampleplugin/mixin/GreetingMixin.java`:
 
-В схеме 2 (Avrix 2.6.0+) миксины распределяются по сторонам:
+```java
+package com.example.exampleplugin.mixin;
 
-```yaml
-schema: 2
-mixins:
-  common:
-    - "com.example.myplugin.mixin.CommonMixin"
-  client:
-    - "com.example.myplugin.mixin.client.ClientMixin"
-  server:
-    - "com.example.myplugin.mixin.server.ServerMixin"
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+/**
+ * Replaces the result of the demonstration Greeting target.
+ */
+@Mixin(targets = "com.example.exampleplugin.target.Greeting")
+public class GreetingMixin {
+    @Inject(method = "getGreeting(Ljava/lang/String;)Ljava/lang/String;",
+            at = @At("HEAD"), cancellable = true)
+    private void onGreeting(String name, CallbackInfoReturnable<String> callback) {
+        callback.setReturnValue("Welcome, " + name);
+    }
+}
 ```
 
-`common` применяется на обеих сторонах, `client` и `server` — только в соответствующем окружении. Если активное
-окружение — `both` или `auto`, регистрируется только `common`. Плоский список `mixins: [...]` из схемы 1 по-прежнему
-принимается и означает `mixins.common`. Во время выполнения `Metadata.mixinsFor(Environment)` вычисляет `common`
-плюс активную сторону, а `mixins()` остаётся legacy-списком общих миксинов.
+В `ExamplePlugin.java` импортируйте `com.example.exampleplugin.target.Greeting`
+и добавьте в `onInitialize`:
+
+```java
+LOGGER.info("Mixin result: {}", new Greeting().getGreeting("Alex"));
+```
+
+Соберите JAR и установите его при остановленной игре, как в быстром старте.
+После запуска Avrix ожидайте `Mixin result: Welcome, Alex`. `Hello, Alex` означает, что трансформация не применилась.
+
+Элементы списков `mixins` — полные имена классов, не пути к JSON. `common` применяется на обеих сторонах;
+для клиентских/серверных миксинов используйте списки `client` / `server`
+([правила сторон](../wiki-quick-start.md#-метаданные-с-учётом-стороны-schema-2)).
+Для реальной игры сверяйте целевой класс и **полный дескриптор метода** с вашей сборкой игры:
+учебный пример не подтверждает сигнатуры Project Zomboid.
 
 ---
 
-### Регистрация и жизненный цикл
+## 🔄 Порядок и ограничения
 
 Все JAR-файлы плагинов подключаются, а все активные миксины регистрируются одним пакетом подготовки — до запуска
 первого инициализатора плагинов. В этот пакет входят `mixins.common` и подходящий список `client` или `server`.
@@ -96,30 +110,30 @@ mixins:
 конфигураций миксинов к одной цели. Инициализаторы плагинов запускаются после готовности всего пакета, а не сразу
 после миксинов своего плагина.
 
-Списки миксинов для конкретной стороны — это маршрутизация метаданных, а не фазы `preLaunch` из Fabric.
-Регистрируется только список активной стороны; отдельной фазы запуска миксинов клиента или сервера нет.
-
 Объявления каждого плагина проверяются до регистрации. Объявление отклоняется, если класс отсутствует, не имеет
 аннотации `@Mixin`, не объявляет цели или находится в одном пакете с целью. Если ошибка регистрации могла оставить
 частичное состояние, запуск прерывается даже без `--strict`. Ошибки entrypoint после регистрации любых миксинов тоже
 прерывают запуск: уже зарегистрированные или применённые трансформации нельзя безопасно откатить.
 
+Держите миксины в отдельном именованном пакете без обычных классов.
+Не помещайте цели в этот пакет или его подпакеты, включая пакеты миксинов других плагинов, независимо от порядка
+регистрации. Проверка читает байткод без загрузки целей, но не гарантирует совпадение инъекции с сигнатурами методов
+текущей игры. Все миксины должны быть зарегистрированы до первой загрузки целей; hot reload и повторной трансформации
+уже загруженных классов нет.
+
 Сгенерированные конфигурации следуют режиму строгости загрузчика. В strict-режиме неудачный миксин обязателен и
 прерывает загрузку классов; без `--strict` класс загружается без неудавшейся трансформации, а ошибка записывается
 в лог.
 
-Ресурсы конфигураций миксинов создаются в памяти из `metadata.yml`; загрузчик не записывает JSON-файлы миксинов на
-диск. Multi-release JAR поддерживаются для обычной загрузки классов, целей миксинов и wildcard-поиска классов.
+Multi-release JAR поддерживаются для обычных классов, целей миксинов и wildcard-поиска классов.
 
-Каждая сгенерированная конфигурация использует `minVersion` `0.8.7` и `compatibilityLevel` `JAVA_25`. Канонический
-`Metadata.id` плагина передаётся как владелец миксина для диагностики; это не Workshop ID, который обозначает пакет
-распространения и может содержать несколько плагинов. Успешная регистрация пишется в лог на уровне `DEBUG` с указанием
-класса миксина и его целевых классов. Параметр `CallbackInfo` или `CallbackInfoReturnable` в методе `@Inject` —
-стандартное использование Mixin, а не ошибка объявления.
+Для диагностики включите `-Dconsole.level=DEBUG`: успешная регистрация содержит класс миксина и его цели.
+Владелец в сообщениях Mixin — ID плагина из metadata, не Workshop ID.
+`CallbackInfo` для `void` и `CallbackInfoReturnable<T>` для возвращаемого значения — стандартные параметры `@Inject`.
 
 ---
 
-### Обучающие материалы
+## 📚 Обучающие материалы
 
 * [Fabric Mixin](https://github.com/FabricMC/Mixin) — поддерживаемая среда Mixin, используемая Avrix.
 * [MixinExtras](https://github.com/LlamaLad7/MixinExtras) — дополнительные инъекторы и синтаксический сахар.

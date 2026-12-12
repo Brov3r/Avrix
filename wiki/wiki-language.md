@@ -1,4 +1,4 @@
-# 🌐Language
+# 🌐 Avrix Wiki · Language / Язык
 
-- [Russian](./ru-RU/wiki-main.md "ru-RU")
-- [English](./en-US/wiki-main.md "en-US")
+- [🇷🇺 Русский — игрокам, администраторам и разработчикам](./ru-RU/wiki-main.md "ru-RU")
+- [🇬🇧 English — players, administrators, and developers](./en-US/wiki-main.md "en-US")

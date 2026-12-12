@@ -1,15 +1,16 @@
 [Home](../wiki-language.md) > [Documentation](wiki-main.md) > Quick Start
 
-## 🏃 Quick Start (Launching Avrix)
+# 🏃 Quick Start (Launching Avrix)
 
-In many aspects, Avrix is architecturally similar to [FabricMC](https://fabricmc.net/) for Minecraft. If you have
-experience with Fabric mod development, working with Avrix will feel immediately familiar.
+[Steam player](#-steam-users-recommended) ·
+[Manual launch and server](#-manual-launch-java--jar--dedicated-server) ·
+[First plugin](#-quick-start-plugin-development)
 
-### 🎮 Steam Users (Recommended)
+## 🎮 Steam Users (Recommended)
 
 The recommended installation for Steam users is the Avrix Workshop item.
 
-1. Subscribe to the Avrix Workshop item.
+1. Subscribe to the [Avrix Workshop item](https://steamcommunity.com/sharedfiles/filedetails/?id=3833849848).
 2. Open **Steam → Project Zomboid → Properties → Launch Options** and add the profile for your platform:
 
    **Windows (Normal Launch):**
@@ -24,96 +25,87 @@ The recommended installation for Steam users is the Avrix Workshop item.
    -pzexeconfig ../../../workshop/content/108600/3833849848/mods/Avrix/libs/Avrix-linux.json
    ```
 
-   The Avrix Workshop item ID is `3833849848`
-   ([Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3833849848)).
-
 3. Launch Project Zomboid using **Normal Launch**.
-4. Enable any Workshop mods that contain Avrix plugins in the in-game **Mods** menu. Avrix loads `jarPlugins` only
+4. Enable Avrix and any Workshop mods that contain its plugins in the in-game **Mods** menu. Avrix loads `jarPlugins` only
    from active mods. The classic `plugins/` directory still works independently.
+5. Fully exit the game and use **Normal Launch** again. Changes to active Java mods take effect only after a restart.
 
-Java plugins from Workshop mods require approval. On a client, the default `prompt` policy makes Avrix show one Java
-approval window before plugins load. On a dedicated server the default is `deny-new`; an attached interactive console
-can still use `prompt` when `-Davrix.plugin.policy=prompt` is set. Unchecked rows are denied; press `Apply` to load
-approved plugins in the same launch.
-Enable `Remember for future launches` to keep the choices for future launches. See
-[Workshop Mods & Java Plugins](./loader/wiki-workshop.md) for the approval store and `avrix.plugin.policy` values.
+6. In the approval window, allow only Java plugins you trust and press **Apply**.
+   Unchecked rows are denied; **Remember for future launches** saves your decisions.
+   Approved plugins load in this launch — no further restart is needed.
+7. Check `logs/avrix-<timestamp>.log` for `Starting Avrix Launcher` and `Loaded plugin` lines
+   containing the expected plugin IDs. The in-game `Avrix mod v...` label alone does not prove the Java loader is running.
 
 > [!IMPORTANT]
 > The Workshop profile works with the normal native launcher. It does not work with Alternate Launch
 > (`ProjectZomboid64.bat` / `start-server.sh`). macOS support is experimental and unverified, including manual
 > `java -jar` launches. The examples do not guarantee that the game will run on macOS.
 
-See [Workshop Mods & Java Plugins](./loader/wiki-workshop.md) for the `jarPlugins` format, active-mod rules, and
-troubleshooting.
+If a plugin is missing, see [troubleshooting](loader/wiki-workshop.md#-troubleshooting).
+`-pzexeconfig` is a native launcher argument; additional JVM arguments go before the game's `--` separator.
 
-### 🖥️ Manual Launch (java -jar / Dedicated Server)
+## 🖥️ Manual Launch (java -jar / Dedicated Server)
 
 Use this model for dedicated servers, non-Steam installations, and development. It does not require the Workshop item.
 
-1. ⬇️ Download the latest `Avrix-Loader-<version>.jar` from the GitHub
+1. Check `java -version`: Java 25 is required. Download `Avrix-Loader-<version>.jar` from the GitHub
    [Releases](https://github.com/Brov3r/Avrix/releases) page.
-2. 📁 Place the downloaded `.jar` file into the root directory of your Project Zomboid client or dedicated server (for
+2. Place the JAR in the root directory of your Project Zomboid client or dedicated server (for
    example, `C:\Program Files (x86)\Steam\steamapps\common\ProjectZomboid`).
-3. 💡 Change to the game installation root and launch via your terminal (CMD, PowerShell, or Bash):
+3. Change to that directory and start Avrix. In PowerShell, replace `<version>` with the downloaded file's version:
 
-```bash
-java -jar ./Avrix-Loader-<version>.jar
+```powershell
+Set-Location "C:\Path\To\ProjectZomboid"
+java -jar .\Avrix-Loader-<version>.jar
 ```
 
-*To launch a dedicated server without Steam integration, append the `-nosteam` argument:*
+4. To install a trusted plugin manually, place its JAR in `<game-root>/plugins/` and restart the process.
+   This directory loads **without approval**, independently of active game mods.
+5. Check startup and plugin IDs in `logs/avrix-<timestamp>.log`.
 
-```bash
-java -jar ./Avrix-Loader-<version>.jar -nosteam
-```
+The installation determines client/server mode, not `-nosteam`. That argument only disables Steam.
+On Linux, use `./Avrix-Loader-<version>.jar`. For `Mods=`, the server name, and first-time approval,
+see the [server section](loader/wiki-workshop.md#-dedicated-server).
 
-4. ⚙️ **Optional:** Create a `.bat` (Windows) or `.sh` (Linux) launch script containing this command for quick
-   execution.
-
-### Launch Options
+### ⚙️ Launch Options
 
 JVM options must be placed before `-jar`, while loader and game arguments go after the JAR name:
 
-```bash
-# Detailed loader logs (TRACE, DEBUG, INFO, WARN, ERROR)
-java -Dconsole.level=DEBUG -jar ./Avrix-Loader-<version>.jar
-
-# Select an installation explicitly (the JVM working directory must already be its root)
-java -Davrix.game.dir="C:\Path\To\ProjectZomboid" -jar ./Avrix-Loader-<version>.jar
-
-# Keep the original Project Zomboid console output
-java -jar ./Avrix-Loader-<version>.jar --no-redirect-log
-
-# Abort startup when any plugin fails to load or a mixin transformation fails
-java -jar ./Avrix-Loader-<version>.jar --strict
+```powershell
+java -Dconsole.level=DEBUG -jar .\Avrix-Loader-<version>.jar --strict
 ```
 
-In PowerShell, change directory with `Set-Location "C:\Path\To\ProjectZomboid"`; in CMD use
-`cd /d "C:\Path\To\ProjectZomboid"`. On macOS, use the game-files directory inside the application bundle.
-Neither `avrix.game.dir` nor `user.dir` changes the process working directory. Set it in your IDE launch configuration.
-Relative plugin directories are resolved against the selected game root.
+| Option | Use |
+|---|---|
+| `-Dconsole.level=DEBUG` | Detailed output; levels: `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` |
+| `-Davrix.log.dir=...` | Change the log directory |
+| `-Davrix.game.dir="C:\Path\To\ProjectZomboid"` | Select an installation explicitly |
+| `-Davrix.environment=client` or `server` | Override incorrect side detection |
+| `--no-redirect-log` | Keep original game output instead of redirecting it to the Avrix log |
+| `--strict` | Abort on plugin, dependency, conflict, and transformation errors |
 
-`--strict` aborts startup on plugin load failures, dependency/conflict resolution errors, mixin transformation failures,
-and unknown metadata `environment` values. Without `--strict`, an unknown `environment` only warns and falls back to
-`both`; unknown side names inside `entrypoints` or `mixins` are rejected even without `--strict`, so a manifest with an
-unknown side is never loaded. The other metadata warnings are limited to unknown top-level keys, duplicate
-`loadBefore`/`loadAfter` entries, and blank list entries. Duplicate YAML keys are always rejected; if the duplicate-key
-check cannot be enabled, parsing fails.
+The process working directory **must be the selected game root**. `avrix.game.dir` and `user.dir` do not change it;
+set the working directory separately in an IDE. Relative plugin directories resolve against the game root.
+Path alternatives: `-Dzomboid.dir`, `AVRIX_GAME_DIR`, `ZOMBOID_DIR`; side alternative: `AVRIX_ENVIRONMENT`.
+Side detection is normally automatic: `mainClass` in `ProjectZomboid64.json` takes priority, then installation files.
 
-Mixin declarations are checked before registration. A registration failure that may leave partial transformer state,
-or an entrypoint failure after any mixins were registered, aborts startup even without `--strict`: such changes cannot
-be safely rolled back. JVM failures such as `VirtualMachineError` are never treated as recoverable plugin errors.
+### 🧯 Errors and Logs
 
-The game directory can also be provided through the `AVRIX_GAME_DIR` environment variable (or `ZOMBOID_DIR`), or
-through the `-Dzomboid.dir` JVM property. Avrix detects the client or dedicated server from installation metadata and
-files: the `mainClass` in `ProjectZomboid64.json` takes priority, followed by launch scripts (`StartServer*`,
-`start-server.sh`), platform marker files, the `java/` and `natives/` layout, Steam app manifests, and finally the
-installation directory name. No environment flag is required, but `-Davrix.environment=client|server` (or
-`AVRIX_ENVIRONMENT`) can be used as an explicit override.
+Without `--strict`, ordinary plugin errors are logged and loading continues where possible.
+A registration failure that leaves unsafe Mixin state, or an entrypoint failure after any mixins were registered,
+aborts startup **in either mode**. Fatal JVM errors are not ordinary plugin failures.
 
-Avrix writes a separate rotating log to `logs/avrix-<timestamp>.log` for every launch. Within a launch, files roll at
-10 MB and are kept for 7 days, with the total log size capped at 1 GB; files from older launches are removed by the same
-age and size limits on startup. Override the log directory with `-Davrix.log.dir=...`. The console threshold is
-controlled by `-Dconsole.level`, while the file appender records `DEBUG` and above.
+An unknown metadata `environment` warns and falls back to `both`; with `--strict` it fails.
+Invalid metadata structure, unknown sides in `entrypoints`/`mixins`, and duplicate YAML keys are always rejected.
+Unknown top-level keys, duplicate `loadBefore`/`loadAfter` items, and blank list entries produce warnings.
+
+- Each launch writes `logs/avrix-<timestamp>.log`: 10 MB rotation, 7-day retention, 1 GB total cap.
+  Logs from older launches are cleaned by the same limits on startup.
+- Files keep `DEBUG` and above; `-Dconsole.level=TRACE` adds TRACE to the console only.
+- `[stack]` marks an exception continuation, not a separate failure. Redirected messages receive no other added prefixes.
+- Redirected text uses the producer's encoding. Very long lines may be split into parts without dropping text.
+- `[Avrix logging ERROR]` means logging itself failed: check disk space and write permissions; the file may be incomplete.
+  Use `--no-redirect-log` to compare with original output.
 
 ---
 
@@ -130,90 +122,47 @@ my-plugin
 old-mod.jar
 ```
 
-Disabled plugins are skipped and reported with the `SKIPPED` status. Use `--strict` to make plugin load failures abort
-startup instead. The same list also applies to plugins discovered from active Workshop or local mods through
-`jarPlugins`.
-
----
-
-## 🧪 Running from an IDE
-
-The Gradle build provides two development run tasks:
-
-```bash
-./gradlew runClient
-./gradlew runServer
-```
-
-The tasks look for common Steam installation paths on Windows and Linux, with experimental macOS path detection.
-Game launches on macOS remain unverified. Override the location when the game is installed elsewhere:
-
-```bash
-# Gradle properties
-./gradlew runClient -PpzClientDir="C:\Program Files (x86)\Steam\steamapps\common\ProjectZomboid"
-./gradlew runServer -PpzServerDir="C:\Program Files (x86)\Steam\steamapps\common\Project Zomboid Dedicated Server"
-
-# Environment variables
-PZ_CLIENT_DIR=/path/to/ProjectZomboid ./gradlew runClient
-PZ_SERVER_DIR=/path/to/ProjectZomboidDedicatedServer ./gradlew runServer
-```
-
-`runServer` keeps standard input attached so server commands can be entered from the terminal. On macOS, `runClient`
-also applies `-XstartOnFirstThread`, which is required by the client windowing stack.
-
-`./gradlew check` includes tests, Javadoc validation, and `smokeTest` for the shaded JAR and the headless approval
-subprocess. CI runs on Windows and Linux. These checks do not verify an actual game launch or macOS support.
+The list applies to `plugins/` and active mods' `jarPlugins`. Restart the process after editing it:
+disabled plugins receive `SKIPPED` in the load report.
 
 ---
 
 ## 💻 Quick Start (Plugin Development)
 
-Recommended minimal project structure for an Avrix plugin:
+Install **JDK 25** and a Gradle version that supports Java 25. This example does not need game classes,
+Shadow, or test libraries.
+
+### 📁 1. Create the project
 
 ```text
 ExamplePlugin/
-├── .gitignore
-├── README.md
 ├── build.gradle
 ├── settings.gradle
-├── libs/
-│   ├── projectzomboid.jar            # Game classes
-│   └── Avrix-Loader-<version>.jar    # Loader runtime and plugin API
 └── src/
-    ├── main/
-    │   ├── java/com/example/exampleplugin/
-    │   │   ├── ExamplePlugin.java      # Entrypoint (implements Plugin)
-    │   │   ├── ExampleMixin.java       # Bytecode transformer (Mixin)
-    │   │   └── ...
-    │   └── resources/
-    │       ├── metadata.yml            # Plugin metadata manifest
-    │       ├── icon.png                # Plugin icon (optional)
-    │       └── ...
-    └── test/
-        └── java/com/example/exampleplugin/
-            └── ...
+    └── main/
+        ├── java/com/example/exampleplugin/ExamplePlugin.java
+        └── resources/
+            ├── metadata.yml
+            └── icon.png
 ```
 
-To distribute the finished plugin through Steam Workshop, see
-[Workshop Mods & Java Plugins](./loader/wiki-workshop.md).
+`settings.gradle`:
 
----
+```groovy
+rootProject.name = 'ExamplePlugin'
+```
 
-### `build.gradle`
+### 🧱 2. Configure `build.gradle`
 
-Minimal production-ready build configuration based on Gradle Groovy DSL and the ShadowJar plugin:
+Replace `vX.Y.Z` with a real, compatible Avrix tag available through JitPack, including its leading `v`.
 
 ```groovy
 plugins {
     id 'java'
-    id 'com.gradleup.shadow' version '9.6.1'
 }
 
 group = 'com.example'
 version = '1.0.0'
-
-def baseArchiveName = "ExamplePlugin"
-def buildPath = System.getenv('BUILD_PATH') ?: layout.buildDirectory.get().asFile
 
 java {
     toolchain {
@@ -223,124 +172,46 @@ java {
 
 repositories {
     mavenCentral()
+    maven { url = uri('https://jitpack.io') }
 }
 
 dependencies {
-    // Compile-only dependencies: provided by the game and loader at runtime, so they are not shaded.
-    compileOnly(fileTree(dir: 'libs', include: '*.jar'))
-    compileOnly 'net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7'
-    compileOnly 'io.github.llamalad7:mixinextras-common:0.5.5'
-
-    testImplementation platform('org.junit:junit-bom:6.1.3')
-    testImplementation 'org.junit.jupiter:junit-jupiter'
-    testImplementation 'org.assertj:assertj-core:3.27.7'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
-
-test {
-    useJUnitPlatform()
-}
-
-processResources {
-    filteringCharset = 'UTF-8'
-    filesMatching('**/metadata.yml') {
-        filter { String line -> line.replace('%PLUGIN_VERSION%', project.version.toString()) }
-    }
-}
-
-shadowJar {
-    archiveBaseName.set(baseArchiveName)
-    archiveClassifier.set('')
-    destinationDirectory.set(file(buildPath))
-
-    mergeServiceFiles()
-
-    manifest {
-        attributes(
-                'Implementation-Title': baseArchiveName,
-                'Implementation-Version': project.version.toString(),
-                'Implementation-Vendor': 'ExampleAuthor'
-        )
-    }
+    // Supplied by Avrix at runtime; do not bundle it.
+    compileOnly 'com.github.Brov3r:Avrix:vX.Y.Z'
 }
 ```
 
----
+If you reference game classes, add only the required game JARs as `compileOnly files(...)`.
+Do not bundle Avrix, the game, SLF4J, Mixin, or MixinExtras in your JAR.
 
-### `metadata.yml`
+### 📝 3. Add `metadata.yml`
 
-Metadata manifest located at `src/main/resources/metadata.yml`:
+**Schema 2 is the primary, recommended format for new plugins.** Schema 1 is supported only for backward compatibility;
+existing manifests can remain unchanged.
+
+Create `src/main/resources/metadata.yml`; Gradle will put it at the JAR root:
 
 ```yaml
-schema: 1                                # Metadata schema specification version
-id: "example-plugin"                     # Unique plugin identifier
-name: "Example Plugin"                   # Human-readable display name
-version: "%PLUGIN_VERSION%"              # SemVer plugin version (templated via Gradle)
-description: "Plugin for Project Zomboid" # Brief description
-environment: "*"                         # Target environment: "*", "both", "server", or "client"
-license: "MIT"                           # License identifier (e.g., MIT, Apache-2.0, PROPRIETARY)
-authors:
-  - "YourName"
-contacts:
-  - "https://github.com/YourName/ExamplePlugin"
-  - "contact@example.com"
-# Add version constraints only when your plugin requires a specific API or game build.
-dependencies:
-  avrix-loader: "*"
-  project-zomboid: "*"
-loadBefore: # Load before these plugin IDs; use "*" to load before all plugins when possible.
-  - "*"
-loadAfter: # Load after these plugin IDs.
-  - "plugin-id"
-entrypoint: "com.example.exampleplugin.ExamplePlugin" # (Optional) FQCN of the entrypoint class
-mixins:
-  - "com.example.exampleplugin.ExampleMixin"          # (Optional) List of mixin class FQCNs
-conflicts: # (Optional) Plugin IDs declared incompatible with this plugin
-  - "legacy-plugin"
+schema: 2
+id: "example-plugin"
+name: "Example Plugin"
+version: "1.0.0"
+environment: "*"
+entrypoints:
+  main:
+    - "com.example.exampleplugin.ExamplePlugin"
 ```
 
-`schema` is required and selects the manifest format: schema 1 uses `1`, schema 2 uses `2` (see below). `version`
-must be a valid SemVer string, and the identifiers `avrix-loader` and `project-zomboid` are reserved for the loader
-and game provider. Always quote `version` and dependency constraints (`"1.10.0"`, `">=1.2.0"`) so YAML does not
-coerce them into numbers. The `dependencies` section must be a map of plugin
-identifiers to constraints; list syntax is not supported. Use a dependency or `loadAfter` entry when your plugin relies
-on another plugin being initialized first. Unknown identifiers in `loadBefore` / `loadAfter` are reported as warnings
-because the referenced plugin may be optional. To require a minimum loader or game version, declare a constraint on
-`avrix-loader` or `project-zomboid` respectively. The `mixins` entries are fully qualified mixin class names, not
-resource paths. Plugin IDs in `metadata.yml` must match `[a-z0-9][a-z0-9._-]{0,63}`; uppercase or space-containing IDs
-are rejected. The `conflicts` field declares plugin IDs that are incompatible with this plugin. A single declaration is
-sufficient and all identifiers, including conflict references, must use the canonical lowercase form; uppercase
-references are rejected. Conflicts with plugins that are not installed are ignored. In normal mode a detected conflict
-is logged as a warning; under `--strict` it aborts load order resolution. Non-fatal metadata warnings are reported but
-never abort parsing; invalid schema, identifiers, versions, entrypoints, mixins, and dependency structure always fail.
-For game
-provider descriptors, `entrypoint` means the game's main class rather than a `Plugin` implementation; loader
-descriptors leave it empty. Parser dispatch is keyed by `schema`: only schema `1` and schema `2` are supported, and any
-other value is rejected.
+**🖼️ Icon (optional).** Add `src/main/resources/icon.png`: Gradle places it at the JAR root
+alongside `metadata.yml`. The default Avrix configuration recognizes it by name; do not add an `icon:` YAML field.
 
-### Display Text Sanitization
+`PluginData.getPluginIconURI()` returns the icon URI, while `openIconStream()` opens it for reading.
+Without an icon, both methods return `Optional.empty()`. Close the returned stream, for example with
+try-with-resources; `openIconStream()` throws `IOException` if opening fails.
 
-Human-readable metadata is sanitized before it reaches logs, the approval UI, or the console. `name`, `authors`,
-`contacts`, and `license` are reduced to single-line text, while `description` keeps line breaks and tabs; CRLF and lone
-CR are normalized to LF. ISO control characters (including ESC), bidirectional formatting controls, and Unicode line or
-paragraph separators are removed or replaced with spaces. The `name` and `author` values read from `mod.info` are
-sanitized the same way. Approval rows and console prompts therefore use sanitized names, authors, and source labels.
+### ☕ 4. Add the entrypoint
 
-Identity and machine-readable values are never sanitized: `id`, `version`, entrypoints, mixins, SHA-256 hashes, and
-filesystem paths are preserved exactly and validated separately. The Mod ID read from `mod.info` is shown in the
-approval console and window through a sanitized display form (control, bidirectional, and ESC characters are removed),
-while the identity `modId` used by the approval store, protocol, and `previousHash` lookup stays unchanged. Plugin IDs
-are already validated, so they are not re-sanitized.
-
-> [!NOTE]
-> Sanitization is presentation hygiene, not a security boundary. Plugins still run arbitrary Java code.
-
----
-
-### `ExamplePlugin.java` (Entrypoint)
-
-A schema 1 plugin can define one main entrypoint implementing the `Plugin` interface (or omit it entirely if the
-plugin serves solely as a library or mixin pack):
+File `src/main/java/com/example/exampleplugin/ExamplePlugin.java`:
 
 ```java
 package com.example.exampleplugin;
@@ -372,7 +243,85 @@ public class ExamplePlugin implements Plugin {
 }
 ```
 
-### Plugin Lifecycle
+### 📦 5. Build and verify
+
+Run `gradle wrapper` at the project root, then:
+
+```powershell
+.\gradlew.bat build
+```
+
+The result is `build/libs/ExamplePlugin-1.0.0.jar`. With the game stopped, copy it into
+`<game-root>/plugins/`, then launch the game through Avrix.
+Look for `Example Plugin [example-plugin] v1.0.0 initialized successfully!`
+and a `Loaded plugin` line containing `example-plugin@1.0.0` in the log.
+
+To update, stop the process, replace the JAR, and restart: there is no hot reload.
+Next: [mixins](loader/wiki-mixin.md), [services](loader/wiki-services.md),
+[Workshop distribution](loader/wiki-workshop.md#-plugin-mod-structure).
+
+Reference below: [metadata](#-metadata-reference) · [lifecycle](#-plugin-lifecycle) ·
+[sides and schema 2](#-side-aware-metadata-schema-2).
+
+## 📝 Metadata reference
+
+Both schemas require `schema`, `id`, `name`, and a SemVer `version` string.
+Quote versions and constraints. When changing the Gradle version, update `metadata.yml` too;
+the minimal example does not substitute it automatically.
+
+| Field | Rule |
+|---|---|
+| `schema` | `2` is primary and recommended; `1` is supported only for backward compatibility |
+| `id` and ID references | `[a-z0-9][a-z0-9._-]{0,63}`, no uppercase or spaces |
+| `environment` | `"*"` / `"both"` (default), `"client"`, or `"server"`; filters the entire plugin |
+| `entrypoints` | Lists of `Plugin` classes under `main` / `client` / `server`; an accessible no-arg constructor is required. Omit the section for a library/mixin pack |
+| `mixins` | Lists of class names (FQCNs) under `common` / `client` / `server`, not `.mixins.json` paths; see the [example](loader/wiki-mixin.md) |
+| `description`, `license`, `authors`, `contacts` | Optional description, license, and author/contact lists |
+
+`avrix-loader`, `project-zomboid`, and `java` are reserved IDs; do not use them for your own plugin.
+Use ordinary dependencies to require a loader, game, or current JVM version:
+
+```yaml
+dependencies:
+  avrix-loader: ">=2.7.0"
+  project-zomboid: ">=42.21.0"
+  java: ">=25.0.0"
+  core-api: ">=1.2.0"
+loadAfter: ["optional-plugin"]
+conflicts: ["legacy-plugin"]
+```
+
+`java` is available since Avrix 2.7.0 and means **the JVM running the loader**, not a JDK found on `PATH`.
+Its version is `Runtime.version()` expressed as `feature.interim.update`:
+`25.0.4.1+...` → `25.0.4`, `25` → `25.0.0`. The dependency format is the same in both metadata schemas.
+
+For Java 25 up to, but excluding, Java 27, use `java: ">=25.0.0 & <27.0.0"`:
+`&` combines both bounds.
+
+### 🔗 Dependencies and ordering
+
+- `dependencies` is an “ID → SemVer constraint” map, not a list. A dependency is required and initializes before its consumer.
+  In both schemas, an empty value, `null`, and `~` mean **required, any version**, like `"*"`.
+  An empty string `""` is invalid.
+- `loadBefore` / `loadAfter` order plugins but do not require the referenced plugin to be installed.
+  An unknown ID produces a warning.
+- `"*"` in ordering is a best-effort request to load before/after everyone. It yields to dependencies, including transitive
+  ones, and explicit ordering. Explicit cycles fail; declaring `"*"` in both directions is invalid.
+- `conflicts` lists incompatible IDs; one side's declaration is enough.
+  Missing IDs are ignored; an installed conflict warns, or aborts order resolution with `--strict`.
+  This is separate from [duplicate classes](loader/wiki-services.md#-classpath-conflicts).
+
+### 🧼 Display text
+
+Names, authors, contacts, and license display on one line; descriptions keep line breaks and tabs.
+Control characters, ESC, and bidi formatting are removed or replaced with spaces; CR/CRLF become LF.
+This also applies to displayed `mod.info` values, without changing Mod ID identity.
+Plugin IDs, versions, classes, hashes, and paths are validated separately, not “fixed” for display.
+Sanitizing text does not make Java code safe.
+
+<a id="plugin-lifecycle"></a>
+
+## 🔄 Plugin Lifecycle
 
 `Plugin` exposes two lifecycle callbacks:
 
@@ -394,38 +343,38 @@ For a batch of plugins, initialization follows this order:
 Shutdown reverses that sequence exactly: for each plugin in reverse topological order, active-side entrypoints run
 in reverse declaration order, then `main` in reverse declaration order.
 
-`PluginData` carries an immutable snapshot of handlers (`Plugin` instances). During `onInitialize`,
-`instances()` contains the handlers created so far, including the current one (the current handler is added before
-its callback runs); the snapshot is frozen at callback time, so an earlier callback does not see handlers created
-later. After loading completes, the stored descriptor contains all active handlers. `instance()` returns the first
-successfully created handler or `null`; `getPluginInstance()` is the same value as `Optional<Plugin>`. Both are the
-legacy single-handler view and are not necessarily the handler currently running for the second and later
-entrypoints. `instances()` is the only list-returning view; use it for multi-entrypoint plugins. Plugins without
-entrypoints (library or mixin-only) have an empty snapshot and no first handler.
+If an entrypoint fails, handlers already constructed for that plugin receive `onShutdown()` in reverse order;
+the plugin is not considered loaded.
 
-```java
-@Override
-public void onInitialize(PluginData pluginData) {
-    // Acquire resources and register services.
-}
+`PluginData` is an immutable snapshot, not a live handler list:
 
-@Override
-public void onShutdown() {
-    // Release resources owned by this plugin.
-}
-```
+| Method | Result |
+|---|---|
+| `instances()` in a callback | Handlers created so far, including the current one; later handlers will not appear in this snapshot |
+| `instances()` on the final descriptor | All active plugin handlers |
+| `instance()` / `getPluginInstance()` | First created handler (`null` / empty `Optional` when absent); not necessarily the current one |
 
-If your plugin registers a service, unregister it in `onShutdown()`; never unregister services owned by the loader or by
-other plugins. Loader integrations can inspect the most recent attempt through `PluginManager.getLoadResults()`, which
+A library or mixin pack with no entrypoints has an empty list.
+
+See [services](loader/wiki-services.md) for registration ownership.
+Loader integrations can inspect the most recent attempt through `PluginManager.getLoadResults()`, which
 returns immutable `PluginLoadResult` entries with `LOADED`, `FAILED`, or `SKIPPED` status. `PluginManager.close()` shuts
 down loaded plugins in reverse order and is called automatically by the loader on JVM shutdown.
 
-### Plugin Data Directory
+### 💾 Plugin Data Directory
 
-`PluginData.getDataDirectory()` returns the writable directory reserved for the plugin: `<pluginsDir>/<plugin-id>`. The
-path is absolute and normalized. The directory is created lazily on the first call, not when the archive is attached, so
+`PluginData.getDataDirectory()` returns the writable directory reserved for the plugin, normally `<pluginsDir>/<plugin-id>`.
+The path is absolute and normalized. The directory is created lazily on the first call, not when the archive is attached, so
 a plugin that never requests it creates nothing. Every entrypoint of one plugin receives the same path. Synthetic and
 core descriptors return `Optional.empty()`. If creation fails, the method throws `UncheckedIOException`.
+
+Use the API instead of constructing the path:
+
+- Conflicting IDs use `<pluginsDir>/.avrix-data/id-<hex>` (UTF-8 ID in hex).
+  This includes IDs ending in `.`, Windows device names with or without extensions, `disabled.txt`,
+  and IDs ending in `.jar` or the configured archive extension. The mapping is the same on every OS.
+- Old data is not migrated automatically. Back it up, check its owner, and move it with the game stopped.
+- Managed data directories cannot be symlinks or junctions.
 
 ```java
 import java.io.IOException;
@@ -451,18 +400,17 @@ public void onInitialize(PluginData pluginData) {
 
 ---
 
-### Side-Aware Metadata (schema 2)
+## 🌓 Side-Aware Metadata (schema 2)
 
-Schema 2 lets one JAR declare separate entrypoints and mixins for the client and dedicated server. Schema 1 is
-unchanged: an existing manifest keeps its single `entrypoint`, flat `mixins` list, and behavior.
+In schema 2, one JAR can declare shared and separate client/server entrypoints and mixins:
 
 ```yaml
 schema: 2
 id: "example-dual-side"
 name: "Example Dual-Side Plugin"
-version: "%PLUGIN_VERSION%"
+version: "1.0.0"
 description: "Shared, client-only, and server-only code in one plugin"
-environment: "*"                         # Filters the whole plugin: "*"/"both", "client", or "server"
+environment: "*" # Filters the entire plugin: "*"/"both", "client", or "server"
 
 entrypoints:
   main:
@@ -488,8 +436,9 @@ mixins:
   from loading on a client, so its `entrypoints.client` and `mixins.client` never run.
 - When the active runtime environment is `both` or `auto`, only the common/main declarations are active; client and
   server lists are skipped.
-- Schema 2 also accepts the schema 1 fields as shorthand: singular `entrypoint` is one `entrypoints.main` item, and
-  list `mixins` is `mixins.common`.
+- For backward compatibility, schema 1 keeps a singular `entrypoint` string (omit it or use `""` for none)
+  and a flat `mixins` list; it rejects an `entrypoints` section or a `mixins` map.
+  Schema 2 also accepts these legacy forms as shorthand for `entrypoints.main` and `mixins.common`.
 - Declaring both `entrypoint` and `entrypoints` in the same manifest is invalid.
 - Unknown side names inside `entrypoints` or `mixins` are rejected: only `main`/`client`/`server` are accepted for
   entrypoints and `common`/`client`/`server` for mixins.
@@ -501,65 +450,13 @@ lists: main/common plus the active side. The legacy `entrypoint()` and `mixins()
 `entrypoint()` returns the first main entrypoint and `mixins()` returns the common (`mixins.common`) list. For
 schema 1 they are the original singular entrypoint and flat list.
 
-The mixin classes use the standard `@Mixin` pattern from
-[Bytecode Transformation & Mixins](./loader/wiki-mixin.md). `ExamplePlugin` follows the pattern shown above. The two
-side-specific classes are minimal:
-
-```java
-package com.example.exampleplugin.client;
-
-import com.avrix.plugins.Plugin;
-import com.avrix.plugins.PluginData;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-/**
- * Client-side entrypoint declared under {@code entrypoints.client}.
- */
-public final class ExampleClientPlugin implements Plugin {
-    private static final Logger LOGGER = LoggerFactory.getLogger(ExampleClientPlugin.class);
-
-    /**
-     * Initializes client-only features.
-     *
-     * @param pluginData plugin metadata and archive access
-     */
-    @Override
-    public void onInitialize(PluginData pluginData) {
-        LOGGER.info("Client-only initialization for [{}]", pluginData.id());
-    }
-}
-```
-
-```java
-package com.example.exampleplugin.server;
-
-import com.avrix.plugins.Plugin;
-import com.avrix.plugins.PluginData;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-/**
- * Server-side entrypoint declared under {@code entrypoints.server}.
- */
-public final class ExampleServerPlugin implements Plugin {
-    private static final Logger LOGGER = LoggerFactory.getLogger(ExampleServerPlugin.class);
-
-    /**
-     * Initializes server-only features.
-     *
-     * @param pluginData plugin metadata and archive access
-     */
-    @Override
-    public void onInitialize(PluginData pluginData) {
-        LOGGER.info("Server-only initialization for [{}]", pluginData.id());
-    }
-}
-```
+This is a template: create every declared class or remove unused lists.
+All entrypoints use the same `Plugin.onInitialize(PluginData)` as the minimal example.
+Do not reference client classes from shared or server code.
 
 With `loadAfter: ["core"]`, `entrypoints.main: [A, B]`, and `entrypoints.client: [C]`, a client launch initializes
 `core`, then A, B, and C; shutdown calls C, B, A in reverse. The full batch rules are in
-[Plugin Lifecycle](#plugin-lifecycle).
+[Plugin Lifecycle](#-plugin-lifecycle).
 
 These buckets route code for one initialization batch. They are not Fabric-style `preLaunch` entrypoint phases:
 Avrix does not add a `preLaunch` or custom entrypoint type, and client declarations do not run in a separate later
@@ -570,54 +467,15 @@ phase. Only one side is active in a process.
 
 ---
 
-### `ExampleMixin.java` (Bytecode Transformation)
+## 🧪 Running from an IDE
 
-Avrix uses the SpongePowered Mixin runtime maintained by FabricMC and bundles MixinExtras. Plugin mixin classes use
-standard Mixin annotations:
+In the **Avrix repository**, not the minimal plugin project:
 
-```java
-package com.example.exampleplugin.mixin;
-
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-
-/**
- * Mixin targeting {@code zombie.Lua.LuaEventManager}.
- */
-@Mixin(targets = "zombie.Lua.LuaEventManager")
-public class LuaEventManagerMixin {
-
-    /**
-     * Injects custom logic at the start (HEAD) of triggerEvent(String).
-     *
-     * @param eventName name of the triggered Lua event
-     * @param callback  injection callback
-     */
-    @Inject(method = "triggerEvent(Ljava/lang/String;)V", at = @At("HEAD"))
-    private void onTriggerEvent(String eventName, CallbackInfo callback) {
-        System.out.printf("Intercepted Lua event trigger: [%s]%n", eventName);
-    }
-}
+```powershell
+.\gradlew.bat runClient -PpzClientDir="C:\Path\To\ProjectZomboid"
+.\gradlew.bat runServer -PpzServerDir="C:\Path\To\Project Zomboid Dedicated Server"
 ```
 
-Keep mixins in a dedicated package that contains no target classes. This is a standard Mixin requirement. Annotations
-from MixinExtras, such as `@WrapOperation` and `@ModifyExpressionValue`, are available as well.
-
-The `mixins` entries are fully qualified mixin class names, not configuration file paths. Registration happens
-during batch preparation, before any entrypoint runs.
-
----
-
-## 📊 Performance Benchmark
-
-A lightweight comparative benchmark is available without JMH or additional dependencies:
-
-```bash
-./gradlew benchmark
-```
-
-It measures dependency resolution, metadata-only plugin loading, realistic plugin loading with entrypoints and JAR
-resources, and class loading with mixin transformation. Use the results to compare changes on the same machine; they are
-not absolute performance guarantees. The `benchmark` task is intentionally not part of `check`.
+Without these properties, tasks search common Windows/Linux Steam paths. Alternatively, use `PZ_CLIENT_DIR` /
+`PZ_SERVER_DIR`. `runServer` keeps input attached for server commands. macOS path detection and launches are unverified;
+`runClient` adds `-XstartOnFirstThread`.

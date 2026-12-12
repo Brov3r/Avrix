@@ -1,66 +1,20 @@
 [Home](../../wiki-language.md) > [Documentation](../wiki-main.md) > Workshop
 
-## 🛠️ Workshop Mods & Java Plugins
+# 🛠️ Workshop Mods & Java Plugins
 
-Avrix supports two delivery models:
+For loader installation and `-pzexeconfig` commands, use the [quick start](../wiki-quick-start.md).
+This page covers packaging plugins as mods, servers, approvals, and troubleshooting.
 
-1. **Manual loader** — download `Avrix-Loader-<version>.jar` and launch it with `java -jar`.
-2. **Workshop loader** — subscribe to the Avrix Workshop item and start the normal game launcher with a
-   `-pzexeconfig` profile.
+[Package a mod](#-plugin-mod-structure) · [Set up a server](#-dedicated-server) ·
+[Approval](#-plugin-approval) · [Troubleshooting](#-troubleshooting)
 
-The Workshop model is intended for Steam users. It keeps the loader, its launch profiles, and plugin mods updatable
-through Steam. The manual model remains available for dedicated servers, non-Steam installations, and development.
-
----
-
-### 📦 Loader Workshop Item
-
-The Avrix Workshop item contains:
-
-```text
-mods/Avrix/
-├── 42/
-│   ├── media/...
-│   └── mod.info
-└── libs/
-    ├── Avrix-Loader.jar
-    ├── Avrix-windows.json
-    └── Avrix-linux.json
-```
-
-`Avrix-Loader.jar` is the same shaded loader used by `java -jar`. The JSON files are launcher profiles read by the
-Project Zomboid native launcher. They are not game assets and are intentionally stored next to the loader JAR.
-
-After subscribing, add the profile for your platform to **Steam → Project Zomboid → Properties → Launch Options**.
-
-**Windows (Normal Launch):**
-
-```text
--pzexeconfig ..\..\workshop\content\108600\3833849848\mods\Avrix\libs\Avrix-windows.json
-```
-
-**Linux:**
-
-```text
--pzexeconfig ../../../workshop/content/108600/3833849848/mods/Avrix/libs/Avrix-linux.json
-```
-
-The Avrix Workshop item ID is `3833849848`
-([Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3833849848)).
-
-`-pzexeconfig` is a launcher argument. If you add JVM arguments, keep them before the `--` separator used by Project
-Zomboid.
-
-> [!IMPORTANT]
-> The Workshop profile uses the **normal native launcher**. It does not work with the Alternate Launch path
-> (`ProjectZomboid64.bat` on Windows or `start-server.sh` on Linux). Use the manual `java -jar` model there.
->
-> macOS is not verified yet. The macOS launcher is `JavaAppLauncher` inside `Project Zomboid.app`; it may not support
-> `-pzexeconfig`. Manual `java -jar` launches on macOS are also experimental and unverified.
+> [!WARNING]
+> Java plugins have system access without a sandbox. Workshop subscriptions and SHA-256 do not verify authorship
+> or safety. `plugins/` is trusted: JARs placed there bypass approval.
 
 ---
 
-### 🧩 Plugin Mod Structure
+## 🧩 Plugin Mod Structure
 
 A Java plugin is distributed as a normal Project Zomboid mod. Put the Avrix plugin JAR inside the mod's version
 directory and declare it in `mod.info`.
@@ -82,12 +36,13 @@ MyPlugin.jar
 └── com/example/myplugin/MyMixin.class
 ```
 
-The plugin can use the same metadata fields as a plugin installed in `plugins/`, including the schema 2
-(`Avrix 2.6.0+`) `entrypoints` and side-aware `mixins`, dependencies, environment, and version constraints.
+The plugin format is the same as in `plugins/`: use the recommended
+[schema 2](../wiki-quick-start.md#-side-aware-metadata-schema-2) for `entrypoints`, `mixins`, and side rules.
+Dependencies, environment, and version constraints work the same for both sources.
 
 ---
 
-### 📝 `mod.info` and `jarPlugins`
+## 📝 `mod.info` and `jarPlugins`
 
 Declare one or more plugin archives with the `jarPlugins` key:
 
@@ -129,9 +84,12 @@ Rules:
 
 ---
 
-### ✅ Active Mods Only
+## ✅ Active Mods Only
 
 Avrix loads `jarPlugins` archives only from mods that the game or server actually enabled.
+
+The paths below are defaults. With `-cachedir=...`, use that cache instead of `%USERPROFILE%\Zomboid`
+(`~/Zomboid` on Linux); local mods are discovered there too.
 
 **Client** — `%USERPROFILE%\Zomboid\mods\default.txt`, inside the `mods` block:
 
@@ -155,7 +113,7 @@ independent and is still scanned.
 
 ---
 
-### 🔌 `plugins/` Compatibility
+## 🔌 `plugins/` Compatibility
 
 The classic directory remains fully supported:
 
@@ -165,80 +123,72 @@ plugins/
 └── disabled.txt
 ```
 
-Both sources are merged, deduplicated by canonical path, and sorted by file name. `plugins/disabled.txt` can disable
-a plugin by its `id` or by its archive name, regardless of whether the plugin came from `plugins/` or a mod.
+Both sources are merged, deduplicated by canonical path, and sorted by file name, ignoring case. `plugins/disabled.txt`
+can disable a plugin by its `id` or archive name, regardless of whether it came from `plugins/` or a mod.
+See the [quick start](../wiki-quick-start.md#-disabling-plugins) for the list format.
 
-If the same plugin ID exists in `plugins/` and in an active mod, the **mod archive wins** and the archive from
-`plugins/` is ignored; replacing the trusted archive with the mod archive is logged at `INFO`. If the mod archive is
-denied by the approval policy, it is not loaded and the trusted copy from `plugins/` remains active. Duplicate IDs
-within the same source (two `plugins/` archives or two mod archives) are reported as load-order failures; `--strict`
-turns them into a startup abort.
+During startup selection, if the same plugin ID exists in `plugins/` and in an active mod, the **mod archive wins**.
+The archive from `plugins/` is ignored; replacing it with the mod archive is logged at `INFO`. If the mod archive is
+denied by the approval policy, it is not loaded and the trusted copy from `plugins/` remains active. This source
+priority also applies with `--strict`.
+
+Among archives of the same type (manual or mod), normal mode keeps the **first accepted candidate**, warns, and reports
+later duplicates as `SKIPPED`; it does not select the newest version. Candidates already approved are accepted during
+the initial scan; candidates needing a prompt are considered afterwards, in scan order. With `--strict`, same-type
+duplicate IDs abort resolution. Remove obsolete copies rather than using filenames to select a version. This is
+plugin-ID selection, separate from [duplicate classes in the classpath](wiki-services.md#-classpath-conflicts).
 
 ---
 
-### 🖥️ Dedicated Server
+## 🖥️ Dedicated Server
 
-For a dedicated server, prefer the manual `java -jar` model or a server launch script:
+1. Follow [manual installation](../wiki-quick-start.md#-manual-launch-java--jar--dedicated-server)
+   in the **dedicated server** root.
+2. Enable mods in `<cachedir>/Server/MyServer.ini` (`Mods=...`, including Avrix and the required mods).
+   Make sure Workshop content for app `108600` is downloaded and available in the server's Steam library.
+3. Launch with `-servername MyServer`; the name must match the INI. Without this argument, the default is `servertest`.
 
-```bash
-java -jar ./Avrix-Loader-<version>.jar -nosteam
+For the first console approval, use **both** properties before `-jar`:
+
+```powershell
+java -Davrix.plugin.policy=prompt -Davrix.approval.frontend=console -jar .\Avrix-Loader-<version>.jar -servername MyServer
 ```
 
-If you use Workshop mods on a server:
+4. Save decisions and check for `Loaded plugin` with the expected IDs in the log. Later launches can use the default
+   `deny-new` policy; new or changed JARs need approval again.
 
-1. Enable the mods in `Server/<servername>.ini` (`Mods=...`).
-2. Start the server with the matching `-servername` argument.
-3. Make sure Workshop content for app `108600` is available in the server's Steam library.
-
-Avrix reads the active server mods from the server INI, so plugins from inactive server mods are not started.
+`frontend=console` alone does not enable prompts: **both** properties are required. Append `-nosteam` only to
+intentionally disable Steam. After approval, the console accepts normal server commands.
 
 ---
 
-### 🔐 Plugin Approval
+## 🔐 Plugin Approval
 
 Archives from the trusted `plugins/` directory load without approval. Archives discovered through `jarPlugins` from
 active Workshop or local mods are subject to the approval policy.
 
-Configure the policy with a JVM property:
-
-```text
--Davrix.plugin.policy=prompt
--Davrix.plugin.policy=deny-new
--Davrix.plugin.policy=allow-all
-```
-
-Defaults:
-
-- client: `prompt`;
-- dedicated server: `deny-new`;
-- `prompt` on a dedicated server is downgraded to `deny-new` only when the selected frontend cannot ask interactively.
-  A console frontend counts as interactive, so `prompt` remains active when it is available.
-
-Policy behavior:
+Set `-Davrix.plugin.policy=<value>` (before `-jar` for manual launches).
 
 | Policy | Behavior |
 |---|---|
-| `prompt` | Unknown/changed JARs are not loaded. An interactive approval frontend runs before plugin loading. |
-| `deny-new` | Unknown/changed JARs are skipped without a UI and logged at `INFO`. |
-| `allow-all` | Every active mod JAR loads without approval. Development only. |
+| `prompt` | Ask about unknown/changed JARs before loading them. Client default. |
+| `deny-new` | Skip unknown/changed JARs with an `INFO` entry, no window. Server default. |
+| `allow-all` | Load every active mod JAR, even without approval. Development only. |
 
-The approval flow is owned by the Project Zomboid provider, not by the Lua mod. The Swing window runs in a separate JVM
-because the game process is headless; the console frontend prompts in the same process. The batch is shown once per
-launch when at least one archive needs a decision:
+Saved approvals **and denials** apply with `prompt` and `deny-new`; `allow-all` bypasses them.
+On servers, `prompt` falls back to `deny-new` if the chosen frontend cannot prompt interactively.
 
-1. Avrix scans active `jarPlugins`, hashes each JAR with SHA-256, and does not load unknown/changed archives.
-2. The Swing window lists every pending archive. Its expanded details show the source, author, size, modification time,
-   SHA-256, absolute JAR path, the declared mixins that apply to the active environment, the target classes those mixins
-   affect, the previous approved SHA-256 when one exists, and inspection notes for problems found while reading the
-   archive.
-3. The console frontend asks for each archive separately. It prints the plugin ID, mod ID, author, source, size,
-   SHA-256, and previous approved hash when present, but it does not print the JAR path, mixin declarations, affected
-   classes, modification time, or inspection notes.
-4. In the Swing window, unchecked rows are denied; press **Apply** to apply all rows or **Cancel** to skip everything.
-5. Decisions are applied immediately; approved plugins load in the same launch.
-6. Enable **Remember for future launches** to keep the same decisions on later launches. Otherwise they apply to the
-   current session only.
-7. Approved hashes load without another prompt. A changed JAR hash requires approval again.
+1. Avrix collects unknown SHA-256 hashes from active `jarPlugins` into one batch before loading.
+2. In Swing, check the allowed JARs. Unchecked means denied; **Apply** applies every row,
+   **Cancel** skips the whole batch. In the console, answer for each archive.
+3. **Remember for future launches** saves decisions; otherwise they apply only now.
+4. Approved plugins load in this launch. A new hash needs a new decision.
+
+Do not replace JARs during approval: an archive changed while the prompt was open is skipped for this launch.
+
+The window shows source, author, size, date, full path, SHA-256, previous approved hash,
+active mixins, their targets, and inspection notes. The console shows plugin/mod IDs, author, source, size, and hashes,
+but not paths, mixins, targets, date, or notes.
 
 One approval file is created per installation, inside the game or dedicated-server root:
 
@@ -246,7 +196,8 @@ One approval file is created per installation, inside the game or dedicated-serv
 <game-root>/.avrix/plugin-approvals.txt
 ```
 
-It contains exact SHA-256 decisions and is not writable through the stock Project Zomboid Lua file APIs.
+Decisions match exact SHA-256 hashes. If the file cannot be written, a decision may remain session-only:
+check warnings and `.avrix` permissions. Stock Project Zomboid Lua file APIs cannot write here.
 
 To ask again, delete `<game-root>/.avrix/plugin-approvals.txt` (or the corresponding line) and restart.
 
@@ -261,34 +212,44 @@ Optional frontend settings:
 Swing window when AWT is available, and otherwise denies unknown archives. `console` prompts on standard input and
 supports piped input; `none` always denies. The timeout is in seconds, defaults to `600`, and is clamped to `30`–`3600`.
 
-`plugins/` remains trusted and is not part of this flow. Plugin mods should declare `require=\Avrix` in `mod.info`:
-it keeps the Avrix Workshop item as a Project Zomboid dependency and enables the inactive-loader warning from the
-Workshop mod. The approval flow itself does not depend on this declaration.
+Piped approval also requires `policy=prompt` and `frontend=console`. Supply one answer per question, including whether
+to remember decisions. EOF accepts a final answer without a newline; with no answer it ends approval instead of waiting
+for the timeout. Approval leaves standard input open and hands subsequent input to the server. Enter server commands
+only after approval has finished; while a prompt is active they are interpreted as answers. Integrations must read the
+current `System.in` after approval, not keep a previously captured stream.
 
-### ⚠️ Security
+## 🔎 In-Game Status and Shared Caches
 
-Java plugins have unrestricted access to the system. Avrix is not a sandbox. Install Java plugins only from sources
-you trust and review the source code when it is available.
+The `Avrix mod v...` label is the installed Workshop mod version, not the Java loader version or proof that it is
+running. Use the loader startup log to identify the Java build and loaded plugins.
 
-Treat every active mod that declares `jarPlugins` as executable code.
+Lua status reads markers from `<cachedir>/Lua`; it does not identify the Java process running the current game.
+Even one signal may belong to another client or server; no warning does not prove that plugins loaded.
+Multiple owners or unavailable diagnostics suppress the warning.
+Use separate `-cachedir=` directories for concurrent clients/servers and check each process's log.
 
-The approval flow is a consent and visibility step, not a sandbox. Decisions are collected outside the Lua sandbox,
-so an enabled Lua mod cannot silently approve its own Java plugin. There are no signatures: SHA-256 proves that the
-approved bytes are the loaded bytes, not who authored them. Mod names and source metadata are shown as unverified
-context. A malicious Java plugin has the same access as any other Java code once approved.
+A CO-OP server starts separately without Avrix and may see its client's cache signal. For server-side Java plugins,
+run a dedicated server through Avrix; client approval does not start or approve plugins in the CO-OP server.
+
+## ⚠️ Security
+
+Approval is collected outside the Lua sandbox: a Lua mod cannot silently approve its own Java plugin.
+SHA-256 identifies approved bytes, not an author; names and source details are unverified.
+Swing runs in a separate JVM, the console in the loader process. Neither frontend restricts code after approval.
 
 Do not run Avrix and ZombieBuddy on the same game launch. Both frameworks transform game classes, and combining them
 can produce conflicts that are difficult to diagnose.
 
 ---
 
-### 🔍 Troubleshooting
+## 🔍 Troubleshooting
 
 - **The game starts without Avrix** — check that the `-pzexeconfig` line points to `libs/Avrix-windows.json` or
   `libs/Avrix-linux.json`, and that you use Normal Launch.
 - **A plugin does not load** — verify that its mod is enabled in the Mods menu (client) or `Mods=` (server), that
-  `jarPlugins` points to an existing JAR, and that the JAR contains `metadata.yml`.
+  `jarPlugins` points to an existing JAR, and that the JAR contains `metadata.yml`. Fully restart after changing active mods.
+- **The server never asks for approval** — its default is `deny-new`; use both properties in the first-approval command above.
 - **A mod was disabled but its Java still feels active** — remove it from `default.txt` / `Mods=`, or add its plugin
-  ID or JAR name to `plugins/disabled.txt`.
-- **The in-game warning says Avrix is not active** — the Workshop mod is enabled, but the `-pzexeconfig` profile is
-  missing or incorrect.
+  ID or JAR name to `plugins/disabled.txt`, then fully restart.
+- **The in-game warning reports no marker** — check the `-pzexeconfig` profile, selected cache directory, and loader log.
+  The warning is guidance about a missing cache signal, not proof of this process's launch mode.

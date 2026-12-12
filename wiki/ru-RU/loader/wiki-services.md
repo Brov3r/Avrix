@@ -1,14 +1,16 @@
 [Главная](../../wiki-language.md) > [Документация](../wiki-main.md) > Сервисы
 
-## 🔧 Сервисы
+# 🔧 Сервисы
 
-`ServiceManager` — это централизованный потокобезопасный реестр (Service Locator) загрузчика Avrix, предназначенный для регистрации, поиска и взаимодействия сервисов по их типам и интерфейсам.
+`ServiceManager` связывает тип с одним объектом. Плагин-поставщик регистрирует реализацию,
+плагин-потребитель получает её по общему интерфейсу. Сам реестр потокобезопасен; ваш сервис — не обязательно.
 
-Он обеспечивает слабую связность (Loose Coupling) между плагинами: один плагин может предоставить API (интерфейс) и зарегистрировать его реализацию, а другие плагины — использовать сервис без прямой зависимости от конкретных классов реализации.
+[Пример](#-регистрация-сервиса) · [Поиск плагинов](#-поиск-плагинов-и-проверка-версий) ·
+[Конфликты классов](#-конфликты-classpath) · [Повторная загрузка](#-повторная-загрузка--не-hot-reload)
 
 ---
 
-### 🧱 Встроенные сервисы
+## 🧱 Встроенные сервисы
 
 Загрузчик регистрирует следующие контракты при старте:
 
@@ -26,152 +28,104 @@
 
 ---
 
-### 🧩 Регистрация сервиса
+## 🧩 Регистрация сервиса
 
-Для регистрации сервиса в `ServiceManager` используется метод `register(Class<T> serviceType, T implementation)`. На один тип контракта регистрируется ровно один экземпляр сервиса.
+Два файла в плагине-поставщике. Общий интерфейс `GreetingService.java`:
 
 ```java
-package com.example.database;
+package com.example.api;
+
+/**
+ * Provides a greeting to other plugins.
+ */
+public interface GreetingService {
+    /**
+     * Builds a greeting for a player.
+     *
+     * @param name player name
+     * @return greeting text
+     */
+    String greet(String name);
+}
+```
+
+Точка входа `GreetingPlugin.java` (объявите её в metadata поставщика):
+
+```java
+package com.example.provider;
 
 import com.avrix.core.ServiceManager;
 import com.avrix.plugins.Plugin;
 import com.avrix.plugins.PluginData;
+import com.example.api.GreetingService;
 
 /**
- * Service interface - public contract.
+ * Registers the greeting service for this plugin's lifetime.
  */
-public interface DatabaseService {
-    void connect(String url);
-    void disconnect();
-    boolean isConnected();
-}
+public final class GreetingPlugin implements Plugin {
+    private boolean registered;
 
-/**
- * Service implementation.
- */
-public class PostgreSQLService implements DatabaseService {
-    @Override
-    public void connect(String url) {
-        throw new UnsupportedOperationException("Connect implementation is omitted from this example.");
-    }
-
-    @Override
-    public void disconnect() {
-        throw new UnsupportedOperationException("Disconnect implementation is omitted from this example.");
-    }
-
-    @Override
-    public boolean isConnected() {
-        return true;
-    }
-}
-
-/**
- * Entrypoint of the service provider plugin.
- */
-public class DatabasePlugin implements Plugin {
-
+    /**
+     * Publishes the service before consumers initialize.
+     *
+     * @param pluginData metadata and archive access
+     */
     @Override
     public void onInitialize(PluginData pluginData) {
-        ServiceManager.register(DatabaseService.class, new PostgreSQLService());
+        ServiceManager.register(GreetingService.class, name -> "Hello, " + name);
+        registered = true;
     }
-}
-```
 
-> [!WARNING]
-> Если сервис для указанного класса уже был зарегистрирован ранее, метод `ServiceManager.register` выбросит `IllegalStateException`. Это защищает среду от случайных коллизий реализаций.
-
-Регистрируйте сервисы в `onInitialize`, а отменяйте регистрацию только тех контрактов, которыми владеет ваш плагин, в
-`onShutdown`:
-
-```java
-@Override
-public void onShutdown() {
-    ServiceManager.unregister(DatabaseService.class);
-}
-```
-
-Загрузчик вызывает callback'и завершения плагинов в обратном порядке загрузки через `PluginManager.close()`.
-
----
-
-### 🛫 Получение сервиса
-
-Получить зарегистрированный сервис можно двумя способами в зависимости от того, является ли зависимость обязательной:
-
-#### 1. Обязательный сервис (`get`)
-Если вашему плагину сервис критически необходим для работы. Выбрасывает `IllegalStateException`, если сервис не найден:
-
-```java
-package com.example.consumer;
-
-import com.avrix.core.ServiceManager;
-import com.avrix.plugins.Plugin;
-import com.avrix.plugins.PluginData;
-import com.example.database.DatabaseService;
-
-public class ConsumerPlugin implements Plugin {
-
+    /**
+     * Removes only the registration successfully created by this plugin.
+     */
     @Override
-    public void onInitialize(PluginData pluginData) {
-        DatabaseService dbService = ServiceManager.get(DatabaseService.class);
-        dbService.connect("jdbc:postgresql://localhost:5432/zomboid");
+    public void onShutdown() {
+        if (registered) {
+            ServiceManager.unregister(GreetingService.class);
+            registered = false;
+        }
     }
 }
 ```
 
-#### 2. Опциональный сервис (`find`)
-Если ваш плагин может работать без стороннего сервиса и лишь добавляет опциональные интеграции:
+Повторная регистрация типа выбрасывает `IllegalStateException`. Флаг нужен, чтобы при неудачной инициализации
+`onShutdown()` не удалил чужую регистрацию. Потребитель подключает API поставщика как `compileOnly`,
+не копирует интерфейс в свой JAR и объявляет поставщика в `dependencies` (обязательно) или `loadAfter` (опционально).
+Проверяемый результат: поставщик инициализируется первым, потребитель получает `"Hello, Alex"`.
+
+## 🛫 Получение сервиса
+
+В `onInitialize` потребителя, с импортами `ServiceManager` и `GreetingService`:
 
 ```java
-package com.example.consumer;
-
-import com.avrix.core.ServiceManager;
-import com.avrix.plugins.Plugin;
-import com.avrix.plugins.PluginData;
-import com.example.database.DatabaseService;
-
-public class OptionalConsumerPlugin implements Plugin {
-
-    @Override
-    public void onInitialize(PluginData pluginData) {
-        ServiceManager.find(DatabaseService.class).ifPresent(db -> {
-            db.connect("jdbc:postgresql://localhost:5432/zomboid");
-        });
-    }
-}
+String greeting = ServiceManager.get(GreetingService.class).greet("Alex");
 ```
+
+| Метод | Результат |
+|---|---|
+| `get(Type.class)` | Объект; `IllegalStateException`, если отсутствует |
+| `find(Type.class)` | `Optional`, пустой при отсутствии |
+| `contains(Type.class)` | Есть ли регистрация сейчас; не гарантирует последующий `get` |
+| `unregister(Type.class)` | Удаляет привязку, возвращает `true`, если она существовала |
+
+Для опциональной интеграции используйте `find`, а не `contains` + `get`:
+
+```java
+ServiceManager.find(GreetingService.class)
+        .ifPresent(service -> LOGGER.info("{}", service.greet("Alex")));
+```
+
+`LOGGER` — SLF4J-логгер вашего класса. Регистрация не закрывает ресурсы автоматически:
+освобождайте их в `onShutdown()`. Не снимайте чужие регистрации и не вызывайте `ServiceManager.clear()` из плагина.
+
+`find` не загружает отсутствующий API: сам тип контракта должен быть доступен.
+Если его поставляет опциональный плагин, сначала проверьте `isLoaded` и вызывайте интеграцию из отдельного класса,
+который загружается только при наличии поставщика. Иначе возможен `NoClassDefFoundError` ещё до поиска сервиса.
 
 ---
 
-### 🔍 Проверка наличия сервиса
-
-Для быстрой проверки регистрации типа без извлечения экземпляра используется метод `contains`:
-
-```java
-if (ServiceManager.contains(DatabaseService.class)) {
-    // Use this only when the presence of the service changes your plugin's behavior.
-}
-```
-
----
-
-### 🧹 Отмена регистрации сервиса
-
-Если необходимо удалить привязку сервиса во время работы (например, в тестах или при замене реализации, которой вы
-владеете):
-
-```java
-boolean removed = ServiceManager.unregister(DatabaseService.class);
-```
-
-> [!WARNING]
-> `ServiceManager` — глобальный реестр. Не удаляйте сервисы загрузчика или других плагинов, если не управляете их
-> жизненным циклом.
-
----
-
-### 🔎 Поиск плагинов и проверка версий
+## 🔎 Поиск плагинов и проверка версий
 
 `PluginManager` предоставляет удобные методы для интеграций:
 
@@ -183,11 +137,19 @@ boolean removed = ServiceManager.unregister(DatabaseService.class);
   что и у зависимостей. Отсутствующий плагин даёт `false`; некорректное ограничение — `IllegalArgumentException`.
 - `getUserPlugins()` — только плагины с физическим JAR, отсортированные по ID.
 
+С Avrix 2.7.0 `findPlugin("java")` возвращает встроенный дескриптор текущей JVM,
+а `isLoaded("java", ">=25.0.0")` проверяет её версию
+([правила версии](../wiki-quick-start.md#-справочник-metadata)).
+
 ```java
+import com.avrix.core.ServiceManager;
+import com.avrix.plugins.PluginData;
+import com.avrix.plugins.PluginManager;
+
 PluginManager plugins = ServiceManager.get(PluginManager.class);
 
 if (plugins.isLoaded("core-api", ">=2.1.0")) {
-    // Совместимый провайдер загружен.
+    // A compatible provider is loaded.
 }
 
 plugins.findPlugin("optional-plugin").ifPresent(plugin ->
@@ -200,12 +162,12 @@ for (PluginData plugin : plugins.getUserPlugins()) {
 
 ---
 
-### 🧭 Конфликты classpath
+## 🧭 Конфликты classpath
 
 `PluginManager.getClasspathConflicts()` возвращает неизменяемые записи `ClasspathConflict`, отсортированные по пути
 ресурса:
 
-```java
+```text
 ClasspathConflict(
         String resourcePath,
         List<String> pluginIds,
@@ -219,5 +181,16 @@ ClasspathConflict(
 загрузчика), исключаются, как и служебные записи вроде `module-info.class` и `META-INF/*`.
 
 Отчёт носит диагностический характер: конфликты не прерывают загрузку. Загрузчик пишет ограниченную сводку `WARN` —
-первые 10 записей и количество остальных. Отчёт очищается в начале нового вызова `loadPlugins()`; прямые вызовы
-`loadPlugin(...)` добавляются в текущий отчёт.
+первые 10 записей и количество остальных. Повторный `loadPlugins()` сохраняет сведения об уже подключённых к classpath
+поставщиках; прямые вызовы `loadPlugin(...)` дополняют тот же отчёт. Ошибка инициализации не отключает JAR и не освобождает
+его классы.
+
+## 🔄 Повторная загрузка — не hot reload
+
+Уже загруженный ID не инициализируется заново при запросе с тем же архивом (реальный путь, metadata и SHA-256).
+Другой путь, metadata или содержимое для уже подключённого ID отклоняются, в том числе после неудачной попытки.
+Для замены плагина остановите процесс и запустите его заново; закрытие менеджера не выгружает классы. Зависимости
+проверяются по реально работающим версиям, а не по новым JAR на диске. Поздний пакет не может переупорядочить уже
+выполненные entrypoint'ы или изменить уже загруженные целевые классы. Не заменяйте архивы во время работы JVM.
+
+Прямой `loadPlugin(...)` обходит подтверждение при обнаружении: передавайте ему только доверенные контейнеры.

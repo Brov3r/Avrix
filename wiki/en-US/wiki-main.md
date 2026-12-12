@@ -1,39 +1,39 @@
 [Home](../wiki-language.md) > Documentation
 
-# 📄 Documentation
+# 📄 Avrix: start here
 
-This documentation is up to date for the following versions:
+Avrix loads Java plugins into Project Zomboid Build 42 without replacing game files.
+This Wiki describes **Avrix 2.7.0**, Project Zomboid **42.21.0+**, and **Java 25**.
+See [Releases](https://github.com/Brov3r/Avrix/releases) for available builds.
 
-- 🧟 **Project Zomboid:** `42.21.0+`
-- ⚡ **Avrix Loader:** `2.6.0+` (see [Releases](https://github.com/Brov3r/Avrix/releases))
-- ☕ **Java Runtime:** `JDK 25+`
+## 🧭 Choose your task
+
+| Who you are | Where to go |
+|---|---|
+| Steam player | [Install Avrix and enable plugins](wiki-quick-start.md#-steam-users-recommended) |
+| Server administrator | [Manual launch](wiki-quick-start.md#-manual-launch-java--jar--dedicated-server), then [server mod setup](loader/wiki-workshop.md#-dedicated-server) |
+| Plugin developer | [Your first working plugin](wiki-quick-start.md#-quick-start-plugin-development) |
 
 > [!IMPORTANT]
-> Developing plugins and using the standalone `java -jar` loader requires **Java Development Kit (JDK) 25 or higher**.
-> Older Java versions are not supported. Steam Workshop users use the Java 25 runtime bundled with Project Zomboid and
-> do not need a separate JDK.
+> Install **JDK 25** for development. For manual launches, `java` must use Java 25.
+> Normal Steam Workshop launches use the game's Java runtime; no separate JDK is needed.
+> Plugins run arbitrary Java code with system access, not in a sandbox. Trust the JAR's source,
+> including when installing it in `plugins/`: that directory bypasses approval.
 
 ---
 
-### 🤓 Terminology
+## 🤓 Short glossary
 
-Key concepts used across this documentation:
-
-- **Plugin (Mod):** A user-created software module in `.jar` format containing logic, assets, or mixins to extend game
-  features.
-- **Mixin:** An on-the-fly bytecode transformation mechanism that alters target game classes (Project Zomboid) during
-  class loading without modifying original game files.
-- **KnotClassLoader:** A transforming classloader that hosts game and plugin classes in a single flat domain. JVM
-  internals, the loader API (`com.avrix.*`), logging, ASM, Mixin, MixinExtras, and other loader-owned libraries are
-  delegated to the parent classloader.
-- **ServiceManager:** A thread-safe, type-safe service registry (Service Locator) that binds interface contracts to
-  runtime implementations.
-- **Workshop Mod:** A Project Zomboid mod distributed through Steam Workshop. A Workshop mod can declare Avrix Java
-  plugins with the `jarPlugins` key in `mod.info`.
+- **Plugin** — a JAR containing `metadata.yml`, code, resources, or mixins.
+- **Workshop mod** — a Project Zomboid package; it can contain several Java plugins declared with `jarPlugins`.
+- **Mixin** — a change applied when a class first loads, without editing the game JAR.
+- **Service** — an object registered by one plugin under a type and retrieved by another through `ServiceManager`.
+- **KnotClassLoader** — the shared game/plugin classloader. The Avrix API and loader libraries use the parent
+  classloader; plugins do not get isolated library copies.
 
 ---
 
-### 📁 Documentation Sections
+## 📁 More detail
 
 - [🏃 Quick Start (Launching & Development)](wiki-quick-start.md)
 - [🛠️ Workshop Mods & Java Plugins](./loader/wiki-workshop.md)
