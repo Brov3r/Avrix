@@ -202,6 +202,7 @@ class DefaultPluginManagerEdgeTest {
                     .containsOnlyKeys(
                             "dummy-game",
                             Constants.LOADER_ID,
+                            "java",
                             "duplicate-plugin",
                             "independent-plugin"
                     );

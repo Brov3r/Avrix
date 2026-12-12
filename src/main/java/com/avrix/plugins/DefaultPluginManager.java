@@ -155,9 +155,10 @@ public class DefaultPluginManager implements PluginManager {
 
     /**
      * Initializes the plugin manager, creates the plugins storage directory if missing,
-     * and registers core runtime metadata for the game provider and Avrix loader.
+     * and registers core runtime metadata for the game provider, Avrix loader, and running Java runtime.
      *
-     * @throws IllegalStateException if the manager is initialized or closed, or the plugin path is not a directory
+     * @throws IllegalStateException if the manager is initialized or closed, the plugin path is not a directory,
+     *                               or a provider claims the reserved Java runtime ID
      * @throws UncheckedIOException if the plugins directory cannot be created
      */
     @Override
@@ -184,7 +185,18 @@ public class DefaultPluginManager implements PluginManager {
         }
 
         // Build descriptors before publishing them so a failure cannot leave a partial core list behind.
-        List<Metadata> descriptors = List.of(gameProvider.getMetadata(), loaderProvider.getMetadata());
+        Metadata gameMetadata = gameProvider.getMetadata();
+        Metadata loaderMetadata = loaderProvider.getMetadata();
+        if (JavaRuntimeComponent.ID.equals(gameMetadata.id())) {
+            throw new IllegalStateException(
+                    "GameProvider plugin ID [java] is reserved for the Java runtime");
+        }
+        if (JavaRuntimeComponent.ID.equals(loaderMetadata.id())) {
+            throw new IllegalStateException(
+                    "LoaderProvider plugin ID [java] is reserved for the Java runtime");
+        }
+        List<Metadata> descriptors = List.of(
+                gameMetadata, loaderMetadata, JavaRuntimeComponent.metadata(Runtime.version()));
         synchronized (stateLock) {
             if (closed) {
                 throw new IllegalStateException("PluginManager is closed");
@@ -818,7 +830,7 @@ public class DefaultPluginManager implements PluginManager {
                     throw new IllegalStateException("PluginManager is closed");
                 }
                 try {
-                    if (Constants.LOADER_ID.equals(id)
+                    if (Constants.LOADER_ID.equals(id) || JavaRuntimeComponent.ID.equals(id)
                             || corePlugins.stream().anyMatch(core -> core.id().equals(id))) {
                         throw new IllegalStateException("Plugin ID [" + id + "] is reserved for a core component");
                     }

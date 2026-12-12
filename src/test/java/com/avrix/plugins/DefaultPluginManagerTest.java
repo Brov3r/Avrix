@@ -799,8 +799,7 @@ class DefaultPluginManagerTest {
 
             // Empty discovery must preserve every built-in runtime component.
             assertThat(manager.getPlugins())
-                    .containsKeys("dummy-game", Constants.LOADER_ID)
-                    .hasSize(2);
+                    .containsOnlyKeys("dummy-game", Constants.LOADER_ID, "java");
         }
 
         @Test

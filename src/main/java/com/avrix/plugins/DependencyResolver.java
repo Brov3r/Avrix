@@ -604,6 +604,6 @@ public final class DependencyResolver {
     }
 
     private static boolean isReservedId(String id) {
-        return Constants.LOADER_ID.equals(id);
+        return Constants.LOADER_ID.equals(id) || JavaRuntimeComponent.ID.equals(id);
     }
 }
