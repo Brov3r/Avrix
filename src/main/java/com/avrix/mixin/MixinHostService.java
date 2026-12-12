@@ -289,16 +289,31 @@ public final class MixinHostService extends MixinServiceAbstract {
 
     private static final class EmptyTransformerProvider implements ITransformerProvider {
 
+        /**
+         * Returns no legacy transformers because Avrix owns the transformation pipeline.
+         *
+         * @return empty transformer collection
+         */
         @Override
         public Collection<ITransformer> getTransformers() {
             return List.of();
         }
 
+        /**
+         * Returns no delegated legacy transformers.
+         *
+         * @return empty delegated-transformer collection
+         */
         @Override
         public Collection<ITransformer> getDelegatedTransformers() {
             return List.of();
         }
 
+        /**
+         * Accepts an exclusion without changing the empty legacy transformer set.
+         *
+         * @param name class or package name requested for exclusion
+         */
         @Override
         public void addTransformerExclusion(String name) {
         }

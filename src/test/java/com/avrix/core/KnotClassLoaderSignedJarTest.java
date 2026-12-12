@@ -9,17 +9,14 @@ import test.game.TargetGameService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.TimeUnit;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -173,26 +170,6 @@ class KnotClassLoaderSignedJarTest {
     }
 
     private void runTool(Path executable, List<String> arguments) throws IOException, InterruptedException {
-        List<String> command = new ArrayList<>();
-        command.add(executable.toString());
-        command.addAll(arguments);
-        Path output = Files.createTempFile(tempDir, "signing-tool-", ".log");
-
-        try {
-            Process process = new ProcessBuilder(command)
-                    .redirectErrorStream(true)
-                    .redirectOutput(output.toFile())
-                    .start();
-            try {
-                boolean finished = process.waitFor(60, TimeUnit.SECONDS);
-                String log = Files.readString(output, StandardCharsets.UTF_8);
-                assertThat(finished).as("Timed out running %s:%n%s", command, log).isTrue();
-                assertThat(process.exitValue()).as("Command %s failed:%n%s", command, log).isZero();
-            } finally {
-                process.destroyForcibly();
-            }
-        } finally {
-            Files.deleteIfExists(output);
-        }
+        LoadingTestProcesses.runTool(executable, arguments, tempDir);
     }
 }

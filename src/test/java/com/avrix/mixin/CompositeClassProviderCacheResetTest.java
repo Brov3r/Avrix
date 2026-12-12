@@ -4,13 +4,10 @@ import com.avrix.core.KnotClassLoader;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -27,7 +24,7 @@ class CompositeClassProviderCacheResetTest {
      * Adds empty classpath entries and verifies that unrelated cached classes survive.
      *
      * @param tempDir temporary directory for empty JARs
-     * @throws Exception if reflection or archive creation fails
+     * @throws Exception if bytecode lookup or archive creation fails
      */
     @Test
     void shouldPreserveUnrelatedCachedClassesAcrossClasspathChanges(@TempDir Path tempDir) throws Exception {
@@ -36,31 +33,24 @@ class CompositeClassProviderCacheResetTest {
 
         try (KnotClassLoader loader = new KnotClassLoader(new URL[0], getClass().getClassLoader())) {
             CompositeClassProvider provider = new CompositeClassProvider(loader);
-            provider.getClass(FIRST_CLASS);
-            provider.getClass(SECOND_CLASS);
-
-            CacheView initial = snapshot(provider);
-            assertThat(initial.size()).isEqualTo(2);
-            assertThat(initial.classes()).containsKeys(FIRST_CLASS, SECOND_CLASS);
+            byte[] first = provider.getClass(FIRST_CLASS);
+            byte[] second = provider.getClass(SECOND_CLASS);
+            assertThat(first).isNotEmpty();
+            assertThat(second).isNotEmpty();
 
             long versionBeforeFirstAdd = loader.getClasspathVersion();
             loader.addURL(firstJar.toUri().toURL(), false);
             assertThat(loader.getClasspathVersion()).isEqualTo(versionBeforeFirstAdd + 1);
 
-            provider.getClass(FIRST_CLASS);
-            CacheView afterFirstAdd = snapshot(provider);
-            assertThat(afterFirstAdd.classes())
-                    .as("unrelated cached classes must survive an empty classpath addition")
-                    .containsKeys(FIRST_CLASS, SECOND_CLASS);
-            assertThat(initial.size()).isEqualTo(2);
+            assertThat(provider.getClass(FIRST_CLASS)).isSameAs(first);
+            assertThat(provider.getClass(SECOND_CLASS)).isSameAs(second);
 
             long versionBeforeSecondAdd = loader.getClasspathVersion();
             loader.addURL(secondJar.toUri().toURL(), false);
             assertThat(loader.getClasspathVersion()).isEqualTo(versionBeforeSecondAdd + 1);
 
-            provider.getClass(SECOND_CLASS);
-            CacheView afterSecondAdd = snapshot(provider);
-            assertThat(afterSecondAdd.classes()).containsKeys(FIRST_CLASS, SECOND_CLASS);
+            assertThat(provider.getClass(SECOND_CLASS)).isSameAs(second);
+            assertThat(provider.getClass(FIRST_CLASS)).isSameAs(first);
         }
     }
 
@@ -71,30 +61,5 @@ class CompositeClassProviderCacheResetTest {
             jar.closeEntry();
         }
         return path;
-    }
-
-    private static CacheView snapshot(CompositeClassProvider provider) throws Exception {
-        Field field = CompositeClassProvider.class.getDeclaredField("currentSnapshot");
-        field.setAccessible(true);
-        Object snapshot = field.get(provider);
-
-        Method classesMethod = snapshot.getClass().getDeclaredMethod("classes");
-        classesMethod.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, ?> classes = (Map<String, ?>) classesMethod.invoke(snapshot);
-        return new CacheView(snapshot, classes);
-    }
-
-    /**
-     * Reflected view of one composite provider cache generation.
-     *
-     * @param snapshot snapshot object identity
-     * @param classes  bytecode cache owned by the snapshot
-     */
-    private record CacheView(Object snapshot, Map<String, ?> classes) {
-
-        private int size() {
-            return classes.size();
-        }
     }
 }

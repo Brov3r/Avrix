@@ -10,22 +10,16 @@ import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.transformer.IMixinTransformer;
 import org.spongepowered.asm.mixin.transformer.IMixinTransformerFactory;
 
-import java.lang.reflect.Field;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Verifies the initialization flag ordering in {@link MixinHostService}.
- * <p>
- * The class currently sets {@code initialized} before the transformer factory and platform agents run, so a failed
- * first initialization makes every later {@code init()} call a silent no-op. These checks characterize that behavior.
+ * Verifies initialization retry and idempotence through transformer-factory calls.
  */
 @DisplayName("MixinHostService init flag ordering verification")
 class MixinHostServiceInitTest {
-
-    private static final AtomicInteger CREATE_CALLS = new AtomicInteger();
 
     @Test
     @DisplayName("A failed first init is retried by the next init")
@@ -45,16 +39,16 @@ class MixinHostServiceInitTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("simulated transformer creation failure");
 
-            assertThat(readInitialized(service)).isFalse();
-            assertThat(CREATE_CALLS.get()).isEqualTo(1);
+            assertThat(factory.createCalls.get()).isEqualTo(1);
 
             factory.fail = false;
             service.init();
 
-            assertThat(readInitialized(service)).isTrue();
-            assertThat(CREATE_CALLS.get()).isEqualTo(2);
+            assertThat(factory.createCalls.get()).isEqualTo(2);
             assertThat(sink.list)
                     .anyMatch(event -> event.getFormattedMessage().contains("Mixin host service initialized"));
+            service.init();
+            assertThat(factory.createCalls.get()).as("successful initialization is idempotent").isEqualTo(2);
         } finally {
             hostLogger.detachAppender(sink);
             sink.stop();
@@ -62,22 +56,23 @@ class MixinHostServiceInitTest {
         }
     }
 
-    private static boolean readInitialized(MixinHostService service) throws Exception {
-        Field field = MixinHostService.class.getDeclaredField("initialized");
-        field.setAccessible(true);
-        return field.getBoolean(service);
-    }
-
     private static final class FailingFactory implements IMixinTransformerFactory {
+        private final AtomicInteger createCalls = new AtomicInteger();
         private volatile boolean fail;
 
         private FailingFactory(boolean fail) {
             this.fail = fail;
         }
 
+        /**
+         * Records initialization attempts and optionally rejects transformer creation.
+         *
+         * @return {@code null} because this fixture needs no transformer implementation
+         * @throws IllegalStateException if failure simulation is enabled
+         */
         @Override
         public IMixinTransformer createTransformer() {
-            CREATE_CALLS.incrementAndGet();
+            createCalls.incrementAndGet();
             if (fail) {
                 throw new IllegalStateException("simulated transformer creation failure");
             }

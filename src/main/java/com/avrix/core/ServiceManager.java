@@ -92,7 +92,7 @@ public final class ServiceManager {
     }
 
     /**
-     * Safely searches for a registered service instance without throwing an exception.
+     * Searches for a service without throwing when no registration exists.
      *
      * @param <T>         the expected service type
      * @param serviceType the class or interface to look up, cannot be null

@@ -37,8 +37,16 @@ public record LoaderConfig(
     /**
      * Creates a validated loader configuration.
      *
-     * @throws NullPointerException     if {@code pluginsDirectory}, {@code metadataFileName}, or
-     *                                  {@code pluginIconName} is null
+     * @param pluginsDirectory directory scanned for plugin archives
+     * @param metadataFileName manifest entry name inside each archive
+     * @param pluginExtension archive extension, normalized to lowercase with a leading dot
+     * @param pluginIconName icon entry name inside each archive
+     * @param providerId game provider identifier
+     * @param environment target environment, or {@code null} for {@link Environment#BOTH}
+     * @param redirectSystemStreams whether the game streams should be redirected
+     * @param strict whether plugin load failures should abort startup
+     * @throws NullPointerException     if {@code pluginsDirectory}, {@code metadataFileName}, {@code pluginExtension},
+     *                                  {@code pluginIconName}, or {@code providerId} is null
      * @throws IllegalArgumentException if a string value is blank
      */
     public LoaderConfig {

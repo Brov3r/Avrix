@@ -313,19 +313,32 @@ public class MixinPreflightTest {
      */
     @Test
     public void shouldNotLoadTargetsAndKeepRegistrationIdempotent() throws Exception {
-        try (var loader = new KnotClassLoader(new URL[0], getClass().getClassLoader())) {
-            var transformer = new MixinTransformer(loader);
-            String alpha = AlphaMixin.class.getName();
+        String target = TargetGameService.class.getName();
+        try (var loader = new TargetRejectingClassLoader(getClass().getClassLoader(), target)) {
+            assertThatThrownBy(() -> loader.loadClass(target))
+                    .isInstanceOf(AssertionError.class).hasMessage("Target loading is forbidden");
+            assertThatThrownBy(() -> loader.getResource(target.replace('.', '/') + ".class"))
+                    .isInstanceOf(AssertionError.class).hasMessage("Target lookup is forbidden");
+            assertThat(loader.loadingAttempts).isEqualTo(1);
+            assertThat(loader.resourceAttempts).isEqualTo(1);
+            loader.loadingAttempts = 0;
+            loader.resourceAttempts = 0;
 
-            transformer.validateMixins(List.of(alpha));
-            transformer.addMixin(alpha);
+            var transformer = new MixinTransformer(loader);
+            String mixin = TargetGameServiceMixin.class.getName();
+
+            transformer.validateMixins(List.of(mixin));
+            transformer.addMixin(mixin);
             int configsAfterRegistration = Mixins.getConfigs().size();
 
-            transformer.validateMixins(List.of(alpha, alpha));
-            transformer.addMixin(alpha);
+            transformer.validateMixins(List.of(mixin, mixin));
+            transformer.addMixin(mixin);
 
-            assertThat(transformer.isMixinRegistered(alpha)).isTrue();
+            assertThat(transformer.isMixinRegistered(mixin)).isTrue();
             assertThat(Mixins.getConfigs()).hasSize(configsAfterRegistration);
+            assertThat(loader.loadingAttempts).isZero();
+            assertThat(loader.resourceAttempts).isZero();
+            assertThat(loader.isClassLoaded(target)).isFalse();
         }
     }
 
@@ -354,5 +367,69 @@ public class MixinPreflightTest {
                 .filter(config -> !before.contains(config))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("No mixin configuration was registered"));
+    }
+
+    private static final class TargetRejectingClassLoader extends KnotClassLoader {
+        private final String target;
+        private final String resource;
+        private int loadingAttempts;
+        private int resourceAttempts;
+
+        private TargetRejectingClassLoader(ClassLoader parent, String target) {
+            super(new URL[0], parent);
+            this.target = target;
+            this.resource = target.replace('.', '/') + ".class";
+        }
+
+        /**
+         * Rejects target loading while allowing all unrelated runtime classes.
+         *
+         * @param name requested binary class name
+         * @param resolve whether the class should be resolved
+         * @return the ordinary loaded class for unrelated names
+         * @throws ClassNotFoundException if an unrelated class is missing
+         * @throws AssertionError if the target is requested
+         */
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (target.equals(name)) {
+                loadingAttempts++;
+                throw new AssertionError("Target loading is forbidden");
+            }
+            return super.loadClass(name, resolve);
+        }
+
+        /**
+         * Rejects target resource lookup through the parent-facing API.
+         *
+         * @param name requested resource path
+         * @return the ordinary resource for unrelated names
+         * @throws AssertionError if the target bytecode is requested
+         */
+        @Override
+        public URL getResource(String name) {
+            rejectTargetResource(name);
+            return super.getResource(name);
+        }
+
+        /**
+         * Rejects target resource lookup through the local-facing API.
+         *
+         * @param name requested resource path
+         * @return the ordinary local resource for unrelated names
+         * @throws AssertionError if the target bytecode is requested
+         */
+        @Override
+        public URL findResource(String name) {
+            rejectTargetResource(name);
+            return super.findResource(name);
+        }
+
+        private void rejectTargetResource(String name) {
+            if (resource.equals(name)) {
+                resourceAttempts++;
+                throw new AssertionError("Target lookup is forbidden");
+            }
+        }
     }
 }

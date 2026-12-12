@@ -80,22 +80,25 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
         CacheSnapshot snapshot = snapshotFor(classLoader);
         String resourcePath = name.replace('.', '/').concat(".class");
         long classpathVersion = classLoader.getClasspathVersion();
+        boolean initiated = classLoader.isClassLoaded(name);
 
         CachedClass cached = snapshot.classes().get(name);
         if (cached != null) {
-            if (cached.classpathVersion() == classpathVersion) {
+            if (cached.classpathVersion() == classpathVersion && cached.initiated() == initiated) {
                 return cached.bytes();
             }
             URL currentSource = resolveSource(classLoader, name, resourcePath);
             if (currentSource != null && sameResource(currentSource, cached.source())) {
-                snapshot.classes().put(name, new CachedClass(currentSource, cached.bytes(), classpathVersion));
+                snapshot.classes().put(name,
+                        new CachedClass(currentSource, cached.bytes(), classpathVersion, initiated));
                 return cached.bytes();
             }
         }
 
         ResolvedResource resolved = resolveResource(classLoader, name, resourcePath);
         if (resolved != null) {
-            snapshot.classes().put(name, new CachedClass(resolved.source(), resolved.bytes(), classpathVersion));
+            snapshot.classes().put(name,
+                    new CachedClass(resolved.source(), resolved.bytes(), classpathVersion, initiated));
             return resolved.bytes();
         }
 
@@ -191,11 +194,9 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
      * @param resourcePath class resource path
      * @return first matching source URL, or {@code null} when no source exists
      */
-    private static URL resolveSource(KnotClassLoader classLoader, String name, String resourcePath) {
-        for (URL source : candidateSources(classLoader, name, resourcePath)) {
-            return source;
-        }
-        return null;
+    private URL resolveSource(KnotClassLoader classLoader, String name, String resourcePath) {
+        ResolvedResource resolved = resolveResource(classLoader, name, resourcePath, false);
+        return resolved == null ? null : resolved.source();
     }
 
     /**
@@ -207,34 +208,49 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
      * @return readable resource and its bytes, or {@code null} when no readable resource exists
      */
     private ResolvedResource resolveResource(KnotClassLoader classLoader, String name, String resourcePath) {
-        for (URL source : candidateSources(classLoader, name, resourcePath)) {
-            byte[] bytes = readResourceBytes(source);
-            if (bytes != null) {
-                return new ResolvedResource(source, bytes);
-            }
-        }
-        return null;
+        return resolveResource(classLoader, name, resourcePath, true);
     }
 
     /**
-     * Builds the ordered candidate sources for a class lookup.
+     * Resolves sources lazily, stopping at the first URL or readable bytecode.
      *
      * @param classLoader  loader used for the lookup
      * @param name         binary class name
      * @param resourcePath class resource path
-     * @return ordered source candidates without duplicates
+     * @param readBytes    whether the resource must be readable rather than merely present
+     * @return first matching resource, or {@code null}; bytes are absent for source-only lookup
      */
-    private static List<URL> candidateSources(KnotClassLoader classLoader, String name, String resourcePath) {
-        List<URL> sources = new ArrayList<>(5);
-        ClassLoader parent = classLoader.getParent();
-        if (classLoader.delegatesToParent(name)) {
-            addSource(sources, resourceUrl(parent, resourcePath));
+    private ResolvedResource resolveResource(
+            KnotClassLoader classLoader, String name, String resourcePath, boolean readBytes) {
+        boolean initiated = classLoader.isClassLoaded(name);
+        boolean parentFirst = !initiated && classLoader.delegatesToParent(name);
+        List<URL> unreadable = null;
+        for (int step = 0; step < (initiated ? 1 : 5); step++) {
+            URL source = initiated ? resourceUrl(classLoader, resourcePath) : switch (step) {
+                case 0 -> parentFirst ? resourceUrl(classLoader.getParent(), resourcePath) : null;
+                case 1 -> localResourceUrl(classLoader, resourcePath);
+                case 2 -> resourceUrl(classLoader.getParent(), resourcePath);
+                case 3 -> resourceUrl(PLATFORM_CLASS_LOADER, resourcePath);
+                case 4 -> ClassLoader.getSystemResource(resourcePath);
+                default -> throw new IllegalStateException("Unexpected resource lookup step: " + step);
+            };
+            if (source == null || (unreadable != null && unreadable.contains(source))) {
+                continue;
+            }
+            if (!readBytes) {
+                return new ResolvedResource(source, null);
+            }
+            byte[] bytes = readResourceBytes(source);
+            if (bytes != null) {
+                return new ResolvedResource(source, bytes);
+            }
+            // Only failed reads need deduplication; successful lookup never probes later loaders.
+            if (unreadable == null) {
+                unreadable = new ArrayList<>(4);
+            }
+            unreadable.add(source);
         }
-        addSource(sources, localResourceUrl(classLoader, resourcePath));
-        addSource(sources, resourceUrl(parent, resourcePath));
-        addSource(sources, resourceUrl(PLATFORM_CLASS_LOADER, resourcePath));
-        addSource(sources, ClassLoader.getSystemResource(resourcePath));
-        return sources;
+        return null;
     }
 
     /**
@@ -247,18 +263,6 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
     private static URL localResourceUrl(KnotClassLoader classLoader, String resourcePath) {
         URL localResource = classLoader.findIndexedResource(resourcePath);
         return localResource != null ? localResource : classLoader.findResource(resourcePath);
-    }
-
-    /**
-     * Adds a non-null source without duplicating an earlier candidate.
-     *
-     * @param sources ordered source list
-     * @param source  candidate source
-     */
-    private static void addSource(List<URL> sources, URL source) {
-        if (source != null && !sources.contains(source)) {
-            sources.add(source);
-        }
     }
 
     /**
@@ -334,15 +338,16 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
      * @param source           resource URL used to read the bytes
      * @param bytes            raw class bytes
      * @param classpathVersion classpath version at cache time
+     * @param initiated        whether the lookup was bound to an already initiated class
      */
-    private record CachedClass(URL source, byte[] bytes, long classpathVersion) {
+    private record CachedClass(URL source, byte[] bytes, long classpathVersion, boolean initiated) {
     }
 
     /**
      * Readable class resource and its bytes.
      *
      * @param source resource URL
-     * @param bytes  raw class bytes
+     * @param bytes  raw class bytes, or {@code null} when only the source URL was requested
      */
     private record ResolvedResource(URL source, byte[] bytes) {
     }

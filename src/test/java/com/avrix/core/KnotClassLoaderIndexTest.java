@@ -3,10 +3,18 @@ package com.avrix.core;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import test.game.TargetGameService;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.jar.Attributes;
@@ -103,39 +111,59 @@ class KnotClassLoaderIndexTest {
         }
     }
 
-    @Test
-    @DisplayName("Should let URLClassLoader resolve versioned entries in a multi-release JAR")
-    void shouldResolveVersionedEntriesInMultiReleaseJar() throws Exception {
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"true", "false"})
+    @DisplayName("Should define the runtime MR class or base fallback just like URLClassLoader")
+    void shouldResolveVersionedEntriesInMultiReleaseJar(String multiRelease) throws Exception {
         Path jar = tempDir.resolve("multi-release.jar");
-        String classPath = test.game.TargetGameService.class.getName().replace('.', '/') + ".class";
-        byte[] classBytes = readClassBytes(test.game.TargetGameService.class);
+        String name = "loading.multirelease.Probe";
+        String classPath = name.replace('.', '/') + ".class";
         String versionedPath = "META-INF/versions/" + Runtime.version().feature() + "/" + classPath;
+        String futurePath = "META-INF/versions/" + (Runtime.version().feature() + 1) + "/" + classPath;
 
         Manifest manifest = new Manifest();
         manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
-        manifest.getMainAttributes().put(new Attributes.Name("Multi-Release"), "true");
+        if (multiRelease != null) {
+            manifest.getMainAttributes().putValue("Multi-Release", multiRelease);
+        }
 
-        try (JarOutputStream stream = new JarOutputStream(Files.newOutputStream(jar))) {
-            stream.putNextEntry(new JarEntry("META-INF/MANIFEST.MF"));
-            manifest.write(stream);
-            stream.closeEntry();
-
+        try (JarOutputStream stream = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
             stream.putNextEntry(new JarEntry(classPath));
-            stream.write(classBytes);
+            stream.write(markerClass(name, "base"));
             stream.closeEntry();
 
             stream.putNextEntry(new JarEntry(versionedPath));
-            stream.write(classBytes);
+            stream.write(markerClass(name, "runtime"));
+            stream.closeEntry();
+            stream.putNextEntry(new JarEntry(futurePath));
+            stream.write(markerClass(name, "future"));
             stream.closeEntry();
         }
 
-        try (KnotClassLoader loader = new KnotClassLoader(new URL[0], getClass().getClassLoader())) {
-            loader.addURL(jar.toUri().toURL(), true);
+        URL jarUrl = jar.toUri().toURL();
+        try (KnotClassLoader loader = new KnotClassLoader(new URL[0], ClassLoader.getPlatformClassLoader());
+             URLClassLoader standard = new URLClassLoader(new URL[]{jarUrl}, ClassLoader.getPlatformClassLoader())) {
+            loader.addURL(jarUrl, true);
 
             URL resource = loader.findResource(classPath);
 
             assertThat(resource).isNotNull();
-            assertThat(resource.toExternalForm()).contains("META-INF/versions/");
+            assertThat(resource).isEqualTo(standard.findResource(classPath));
+            boolean enabled = "true".equals(multiRelease);
+            if (enabled) {
+                assertThat(resource.toExternalForm()).contains(versionedPath);
+                assertThat(loader.findIndexedResource(classPath)).isNull();
+            } else {
+                assertThat(resource.toExternalForm()).doesNotContain("META-INF/versions/");
+            }
+            Class<?> actual = loader.loadClass(name);
+            Class<?> expected = standard.loadClass(name);
+            assertThat(actual.getClassLoader()).isSameAs(loader);
+            assertThat(actual.getField("ORIGIN").get(null)).isEqualTo(enabled ? "runtime" : "base")
+                    .isEqualTo(expected.getField("ORIGIN").get(null));
+            assertThat(actual.getProtectionDomain().getCodeSource().getLocation()).isEqualTo(jarUrl);
+            assertThat(loader.loadClass(name)).isSameAs(actual);
         }
     }
 
@@ -144,34 +172,33 @@ class KnotClassLoaderIndexTest {
     void shouldLoadClassFromIndexedJar() throws Exception {
         Path jar = tempDir.resolve("classes.jar");
         try (JarOutputStream jarStream = new JarOutputStream(Files.newOutputStream(jar))) {
-            addClassEntry(jarStream, test.game.TargetGameService.class);
+            addClassEntry(jarStream, TargetGameService.class);
         }
 
         try (KnotClassLoader loader = new KnotClassLoader(new URL[0], getClass().getClassLoader())) {
             loader.addURL(jar.toUri().toURL(), true);
 
-            Class<?> loaded = loader.loadClass(test.game.TargetGameService.class.getName());
+            Class<?> loaded = loader.loadClass(TargetGameService.class.getName());
 
             assertThat(loaded.getClassLoader()).isSameAs(loader);
             assertThat(loaded.getDeclaredConstructor().newInstance()).isNotNull();
         }
     }
 
-    private static byte[] readClassBytes(Class<?> type) throws IOException {
-        String path = type.getName().replace('.', '/') + ".class";
-        try (InputStream stream = type.getClassLoader().getResourceAsStream(path)) {
-            if (stream == null) {
-                throw new IOException("Class resource not found: " + path);
-            }
-            return stream.readAllBytes();
-        }
+    private static byte[] markerClass(String name, String origin) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V9, Opcodes.ACC_PUBLIC, name.replace('.', '/'), null, "java/lang/Object", null);
+        writer.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL,
+                "ORIGIN", "Ljava/lang/String;", null, origin).visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
     }
 
     private Path createJar(String name, String entryName, String content) throws IOException {
         Path jar = tempDir.resolve(name);
         try (JarOutputStream stream = new JarOutputStream(Files.newOutputStream(jar))) {
             stream.putNextEntry(new JarEntry(entryName));
-            stream.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            stream.write(content.getBytes(StandardCharsets.UTF_8));
             stream.closeEntry();
         }
         return jar;

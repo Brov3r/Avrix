@@ -6,10 +6,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import test.plugin.BasePluginService;
 
-@Mixin(BasePluginService.class)
 /**
  * Test mixin that intercepts {@link BasePluginService#calculateValue(String)}.
  */
+@Mixin(BasePluginService.class)
 public class BasePluginServiceMixin {
 
     @Inject(method = "calculateValue", at = @At("HEAD"), cancellable = true)

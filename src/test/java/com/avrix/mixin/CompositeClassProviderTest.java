@@ -129,16 +129,18 @@ class CompositeClassProviderTest {
     void shouldInvalidateCacheAfterUrlRegistration() throws Exception {
         Path classesDir = Files.createDirectories(tempDir.resolve("late-classes"));
         String classPath = TargetGameService.class.getName().replace('.', '/') + ".class";
-        writeBytes(classesDir.resolve(classPath), readClassBytes(TargetGameService.class));
+        byte[] localBytes = fixtureClass(TargetGameService.class.getName());
+        writeBytes(classesDir.resolve(classPath), localBytes);
 
         try (KnotClassLoader loader = new KnotClassLoader(new URL[0], PARENT)) {
             CompositeClassProvider provider = new CompositeClassProvider(loader);
             byte[] beforeRegistration = provider.getClass(TargetGameService.class.getName());
+            assertThat(beforeRegistration).isEqualTo(readClassBytes(TargetGameService.class));
 
             loader.addURL(classesDir.toUri().toURL());
             byte[] afterRegistration = provider.getClass(TargetGameService.class.getName());
 
-            assertThat(afterRegistration).isNotSameAs(beforeRegistration);
+            assertThat(afterRegistration).isNotSameAs(beforeRegistration).isEqualTo(localBytes);
         }
     }
 
@@ -148,7 +150,7 @@ class CompositeClassProviderTest {
         Path jarPath = tempDir.resolve("multi-release.jar");
         String classPath = TargetGameService.class.getName().replace('.', '/') + ".class";
         byte[] baseBytes = readClassBytes(TargetGameService.class);
-        byte[] versionedBytes = {0x01, 0x02, 0x03};
+        byte[] versionedBytes = fixtureClass(TargetGameService.class.getName(), "runtime");
         String versionedPath = "META-INF/versions/" + Runtime.version().feature() + "/" + classPath;
 
         Manifest manifest = new Manifest();
@@ -170,8 +172,13 @@ class CompositeClassProviderTest {
         }
 
         try (KnotClassLoader loader = new KnotClassLoader(new URL[]{jarPath.toUri().toURL()}, PARENT)) {
-            assertThat(new CompositeClassProvider(loader).getClass(TargetGameService.class.getName()))
-                    .isEqualTo(versionedBytes);
+            CompositeClassProvider provider = new CompositeClassProvider(loader);
+            assertThat(provider.getClass(TargetGameService.class.getName())).isEqualTo(versionedBytes);
+            assertThat(provider.getClassNode(TargetGameService.class.getName()).fields)
+                    .anySatisfy(field -> {
+                        assertThat(field.name).isEqualTo("ORIGIN");
+                        assertThat(field.value).isEqualTo("runtime");
+                    });
         }
     }
 
@@ -244,8 +251,16 @@ class CompositeClassProviderTest {
     }
 
     private static byte[] fixtureClass(String name) {
+        return fixtureClass(name, null);
+    }
+
+    private static byte[] fixtureClass(String name, String origin) {
         ClassWriter writer = new ClassWriter(0);
         writer.visit(Opcodes.V25, Opcodes.ACC_PUBLIC, name.replace('.', '/'), null, "java/lang/Object", null);
+        if (origin != null) {
+            writer.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL,
+                    "ORIGIN", "Ljava/lang/String;", null, origin).visitEnd();
+        }
         writer.visitEnd();
         return writer.toByteArray();
     }

@@ -62,6 +62,7 @@ public final class ClassLoadingPolicy {
      *
      * @param className binary class name
      * @return {@code true} if the class matches a parent-delegated prefix
+     * @throws NullPointerException if {@code className} is null
      */
     public boolean delegatesToParent(String className) {
         Objects.requireNonNull(className, "Class name cannot be null");

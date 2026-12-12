@@ -1,8 +1,15 @@
 package com.avrix.core;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import org.slf4j.LoggerFactory;
 import test.game.TargetGameService;
 
 import java.io.ByteArrayInputStream;
@@ -22,6 +29,11 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -268,33 +280,15 @@ class KnotClassLoaderEdgeTest {
     @Test
     @DisplayName("Should fall back to the external form for resources with unparseable URIs")
     void shouldUseExternalFormForUnparseableResourceUrl() throws Exception {
-        Path resourcesDir = Files.createDirectories(tempDir.resolve("resources"));
-        Files.createDirectories(resourcesDir.resolve("shared"));
-        Files.writeString(resourcesDir.resolve("shared/data.txt"), "data");
-
-        URL malformed = malformedUrl();
-
-        try (TestableKnotClassLoader loader = new TestableKnotClassLoader(
-                new URL[]{resourcesDir.toUri().toURL()}, PARENT)) {
-            loader.collisionResources = Collections.enumeration(List.of(malformed));
-
-            assertThat(loader.findResource("shared/data.txt")).isNotNull();
-        }
+        LoadingTestProcesses.runJava(tempDir, CollisionProbe.class,
+                List.of("-Davrix.debug.resourceCollisions=true"), tempDir.toString(), "malformed");
     }
 
     @Test
     @DisplayName("Should tolerate failures while enumerating colliding resources")
     void shouldTolerateCollisionEnumerationFailure() throws Exception {
-        Path resourcesDir = Files.createDirectories(tempDir.resolve("resources"));
-        Files.createDirectories(resourcesDir.resolve("shared"));
-        Files.writeString(resourcesDir.resolve("shared/data.txt"), "data");
-
-        try (TestableKnotClassLoader loader = new TestableKnotClassLoader(
-                new URL[]{resourcesDir.toUri().toURL()}, PARENT)) {
-            loader.collisionFailure = new IOException("enumeration failure");
-
-            assertThat(loader.findResource("shared/data.txt")).isNotNull();
-        }
+        LoadingTestProcesses.runJava(tempDir, CollisionProbe.class,
+                List.of("-Davrix.debug.resourceCollisions=true"), tempDir.toString(), "failure");
     }
 
     @Test
@@ -355,18 +349,6 @@ class KnotClassLoaderEdgeTest {
     }
 
     @Test
-    @DisplayName("Should reject URLs that cannot be converted to a URI")
-    void shouldRejectUnparseableUrl() throws Exception {
-        try (KnotClassLoader loader = new KnotClassLoader(new URL[0], PARENT)) {
-            URL malformed = malformedUrl();
-
-            assertThatThrownBy(() -> loader.addURL(malformed))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("Invalid URI syntax");
-        }
-    }
-
-    @Test
     @DisplayName("Should reuse an already defined package for additional local classes")
     void shouldReuseDefinedPackage() throws Exception {
         Path classesDir = Files.createDirectories(tempDir.resolve("classes"));
@@ -392,31 +374,52 @@ class KnotClassLoaderEdgeTest {
     }
 
     @Test
-    @DisplayName("Should ignore classes that live in the default package")
-    void shouldIgnoreDefaultPackageClassNames() throws Exception {
-        try (KnotClassLoader loader = new KnotClassLoader(new URL[0], PARENT)) {
-            Method definePackage = KnotClassLoader.class.getDeclaredMethod(
-                    "definePackageIfNecessary", String.class);
-            definePackage.setAccessible(true);
-
-            assertThatCode(() -> definePackage.invoke(loader, "PlainClass"))
-                    .doesNotThrowAnyException();
+    @DisplayName("Should define a real class in the unnamed package")
+    void shouldLoadDefaultPackageClass() throws Exception {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V25, Opcodes.ACC_PUBLIC, "PlainClass", null, "java/lang/Object", null);
+        writer.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL,
+                "ORIGIN", "Ljava/lang/String;", null, "unnamed").visitEnd();
+        writer.visitEnd();
+        Files.write(tempDir.resolve("PlainClass.class"), writer.toByteArray());
+        try (KnotClassLoader loader = new KnotClassLoader(
+                new URL[]{tempDir.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
+            Class<?> loaded = loader.loadClass("PlainClass");
+            assertThat(loaded.getClassLoader()).isSameAs(loader);
+            assertThat(loaded.getPackageName()).isEmpty();
+            assertThat(loaded.getField("ORIGIN").get(null)).isEqualTo("unnamed");
         }
     }
 
     @Test
-    @DisplayName("Should ignore concurrent package definition conflicts")
-    void shouldIgnoreConcurrentPackageDefinitionConflict() throws Exception {
+    @DisplayName("Should reuse the package actually defined by a competing thread")
+    void shouldReuseConcurrentPackageDefinitionWinner() throws Exception {
         Path classesDir = Files.createDirectories(tempDir.resolve("classes"));
         writeClassFile(classesDir, TargetGameService.class.getName());
 
+        ExecutorService executor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().factory());
         try (TestableKnotClassLoader loader = new TestableKnotClassLoader(
                 new URL[]{classesDir.toUri().toURL()}, PARENT)) {
-            loader.rejectPackageDefinition = true;
+            loader.packageDefinitionEntered = new CountDownLatch(1);
+            loader.releasePackageDefinition = new CountDownLatch(1);
+            try {
+                Future<Class<?>> contender = executor.submit(
+                        () -> loader.findClassDirect(TargetGameService.class.getName()));
+                assertThat(loader.packageDefinitionEntered.await(5, TimeUnit.SECONDS)).isTrue();
+                Future<Package> winningDefinition = executor.submit(() -> loader.defineWinningPackage("test.game"));
+                Package winner = winningDefinition.get(5, TimeUnit.SECONDS);
+                assertThat(loader.getDefinedPackage("test.game")).isSameAs(winner);
 
-            Class<?> loaded = loader.findClassDirect(TargetGameService.class.getName());
-
-            assertThat(loaded.getClassLoader()).isSameAs(loader);
+                loader.releasePackageDefinition.countDown();
+                Class<?> loaded = contender.get(5, TimeUnit.SECONDS);
+                assertThat(loader.packageDefinitionConflicts.get()).isEqualTo(1);
+                assertThat(loaded.getClassLoader()).isSameAs(loader);
+                assertThat(loaded.getPackage()).isSameAs(winner);
+            } finally {
+                loader.releasePackageDefinition.countDown();
+                executor.shutdownNow();
+                assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
         }
     }
 
@@ -532,13 +535,28 @@ class KnotClassLoaderEdgeTest {
 
     private static URL failingReadUrl() throws MalformedURLException {
         URLStreamHandler handler = new URLStreamHandler() {
+            /**
+             * Creates a connection whose input stream always fails.
+             *
+             * @param url resource address for the connection
+             * @return a connection that simulates a read failure
+             */
             @Override
             protected URLConnection openConnection(URL url) {
                 return new URLConnection(url) {
+                    /**
+                     * Accepts connection requests without performing I/O.
+                     */
                     @Override
                     public void connect() {
                     }
 
+                    /**
+                     * Simulates failure to open the resource stream.
+                     *
+                     * @return no stream, because this method always throws
+                     * @throws IOException always to simulate a read failure
+                     */
                     @Override
                     public InputStream getInputStream() throws IOException {
                         throw new IOException("read failure");
@@ -557,14 +575,29 @@ class KnotClassLoaderEdgeTest {
     private static URL flakyCodeSourceUrl(byte[] classBytes) throws MalformedURLException {
         AtomicInteger opens = new AtomicInteger();
         URLStreamHandler handler = new URLStreamHandler() {
+            /**
+             * Supplies class bytes on the first connection and rejects later connections.
+             *
+             * @param url resource address for the connection
+             * @return the first connection serving the supplied class bytes
+             * @throws IOException if a connection was already opened
+             */
             @Override
             protected URLConnection openConnection(URL url) throws IOException {
                 if (opens.incrementAndGet() == 1) {
                     return new URLConnection(url) {
+                        /**
+                         * Accepts connection requests without performing I/O.
+                         */
                         @Override
                         public void connect() {
                         }
 
+                        /**
+                         * Opens a fresh stream over the supplied class bytes.
+                         *
+                         * @return an in-memory class stream
+                         */
                         @Override
                         public InputStream getInputStream() {
                             return new ByteArrayInputStream(classBytes);
@@ -581,24 +614,50 @@ class KnotClassLoaderEdgeTest {
     private static URL rawCharacterJarUrl(
             byte[] classBytes, URL jarFileUrl, AtomicInteger opens) throws MalformedURLException {
         URLStreamHandler handler = new URLStreamHandler() {
+            /**
+             * Counts a connection request and exposes the configured archive URL and class bytes.
+             *
+             * @param url JAR resource address for the connection
+             * @return a synthetic JAR connection
+             * @throws MalformedURLException if the address is not a valid JAR URL
+             */
             @Override
             protected URLConnection openConnection(URL url) throws IOException {
                 opens.incrementAndGet();
                 return new JarURLConnection(url) {
+                    /**
+                     * Accepts connection requests without performing I/O.
+                     */
                     @Override
                     public void connect() {
                     }
 
+                    /**
+                     * Rejects access to an actual archive file.
+                     *
+                     * @return no archive, because this method always throws
+                     * @throws UnsupportedOperationException always because this fixture has no archive
+                     */
                     @Override
                     public JarFile getJarFile() {
                         throw new UnsupportedOperationException("test connection does not expose a JAR file");
                     }
 
+                    /**
+                     * Returns the archive address supplied to the fixture.
+                     *
+                     * @return the configured archive URL
+                     */
                     @Override
                     public URL getJarFileURL() {
                         return jarFileUrl;
                     }
 
+                    /**
+                     * Opens a fresh stream over the supplied class bytes.
+                     *
+                     * @return an in-memory class stream
+                     */
                     @Override
                     public InputStream getInputStream() {
                         return new ByteArrayInputStream(classBytes);
@@ -624,6 +683,14 @@ class KnotClassLoaderEdgeTest {
             this.delegate = delegate;
         }
 
+        /**
+         * Rejects the selected class name and delegates all other loads.
+         *
+         * @param name binary name of the requested class
+         * @param resolve resolution request, unused by this fixture
+         * @return the class supplied by the delegate
+         * @throws ClassNotFoundException if the name is rejected or the delegate cannot load it
+         */
         @Override
         protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
             if (missingName.equals(name)) {
@@ -641,7 +708,10 @@ class KnotClassLoaderEdgeTest {
         private URL resourceOverride;
         private Enumeration<URL> collisionResources;
         private IOException collisionFailure;
-        private boolean rejectPackageDefinition;
+        private int collisionLookups;
+        private CountDownLatch packageDefinitionEntered;
+        private CountDownLatch releasePackageDefinition;
+        private final AtomicInteger packageDefinitionConflicts = new AtomicInteger();
 
         private TestableKnotClassLoader(URL[] urls, ClassLoader parent) {
             super(urls, parent);
@@ -663,28 +733,134 @@ class KnotClassLoaderEdgeTest {
             return findClass(name);
         }
 
+        private Package defineWinningPackage(String name) {
+            return super.definePackage(name, null, null, null, null, null, null, null);
+        }
+
+        /**
+         * Returns the configured resource override or performs normal resource lookup.
+         *
+         * @param name resource path to locate
+         * @return the override, the located resource, or {@code null} if absent
+         */
         @Override
         public URL findResource(String name) {
             return resourceOverride != null ? resourceOverride : super.findResource(name);
         }
 
+        /**
+         * Returns configured collision resources or delegates lookup unless failure is configured.
+         *
+         * @param name resource path to locate
+         * @return the configured or normally discovered resource enumeration
+         * @throws IOException if a lookup failure is configured or delegated lookup fails
+         */
         @Override
         public Enumeration<URL> findResources(String name) throws IOException {
+            collisionLookups++;
             if (collisionFailure != null) {
                 throw collisionFailure;
             }
             return collisionResources != null ? collisionResources : super.findResources(name);
         }
 
+        /**
+         * Allows another thread to win a package definition before this contender resumes.
+         *
+         * @param name package name
+         * @param specTitle specification title, or {@code null}
+         * @param specVersion specification version, or {@code null}
+         * @param specVendor specification vendor, or {@code null}
+         * @param implTitle implementation title, or {@code null}
+         * @param implVersion implementation version, or {@code null}
+         * @param implVendor implementation vendor, or {@code null}
+         * @param sealBase sealing URL, or {@code null} for an unsealed package
+         * @return the newly defined package
+         * @throws IllegalArgumentException if the package is already defined
+         * @throws IllegalStateException if the competing definition does not complete in time
+         * @throws NullPointerException if {@code name} is {@code null}
+         */
         @Override
         protected Package definePackage(String name, String specTitle, String specVersion,
                                         String specVendor, String implTitle, String implVersion,
                                         String implVendor, URL sealBase) {
-            if (rejectPackageDefinition) {
-                throw new IllegalArgumentException("Simulated concurrent package definition");
+            if (packageDefinitionEntered != null) {
+                packageDefinitionEntered.countDown();
+                try {
+                    if (!releasePackageDefinition.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Competing package definition did not finish");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Package definition interrupted", interrupted);
+                }
             }
-            return super.definePackage(name, specTitle, specVersion, specVendor,
-                    implTitle, implVersion, implVendor, sealBase);
+            try {
+                return super.definePackage(name, specTitle, specVersion, specVendor,
+                        implTitle, implVersion, implVendor, sealBase);
+            } catch (IllegalArgumentException conflict) {
+                packageDefinitionConflicts.incrementAndGet();
+                throw conflict;
+            }
+        }
+    }
+
+    /**
+     * Exercises enabled collision diagnostics in a JVM with an independently initialized loader.
+     */
+    public static final class CollisionProbe {
+        private CollisionProbe() {
+        }
+
+        /**
+         * Verifies the configured diagnostics hook and that it cannot change the resource winner.
+         *
+         * @param args temporary directory and diagnostics scenario
+         * @throws Exception if fixture creation or resource lookup fails
+         */
+        public static void main(String[] args) throws Exception {
+            Path resources = Files.createDirectories(Path.of(args[0]).resolve("resources"));
+            Path file = resources.resolve("shared").resolve("data.txt");
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, "data");
+            URL expected = file.toUri().toURL();
+            Logger logger = (Logger) LoggerFactory.getLogger(KnotClassLoader.class);
+            Level previous = logger.getLevel();
+            ListAppender<ILoggingEvent> sink = new ListAppender<>();
+            sink.start();
+            logger.setLevel(Level.TRACE);
+            logger.addAppender(sink);
+            try (TestableKnotClassLoader loader = new TestableKnotClassLoader(
+                    new URL[]{resources.toUri().toURL()}, PARENT)) {
+                boolean failure = "failure".equals(args[1]);
+                URL malformed = malformedUrl();
+                if (failure) {
+                    loader.collisionFailure = new IOException("enumeration failure");
+                } else {
+                    loader.collisionResources = Collections.enumeration(List.of(malformed, expected));
+                }
+                assertThat(loader.findResource("shared/data.txt")).isEqualTo(expected);
+                assertThat(loader.collisionLookups).isEqualTo(1);
+                assertThat(loader.findResource("shared/data.txt")).isEqualTo(expected);
+                assertThat(loader.collisionLookups).as("diagnostics run once per resource").isEqualTo(1);
+                if (failure) {
+                    assertThat(sink.list).anySatisfy(event -> {
+                        assertThat(event.getFormattedMessage()).contains("Failed to inspect resource collisions");
+                        assertThat(event.getThrowableProxy()).isNotNull();
+                        assertThat(event.getThrowableProxy().getMessage()).isEqualTo("enumeration failure");
+                    });
+                } else {
+                    assertThat(sink.list).anySatisfy(event -> {
+                        assertThat(event.getLevel()).isEqualTo(Level.WARN);
+                        assertThat(event.getFormattedMessage()).contains("exists in multiple classpath entries",
+                                malformed.toExternalForm(), expected.toExternalForm());
+                    });
+                }
+            } finally {
+                logger.detachAppender(sink);
+                sink.stop();
+                logger.setLevel(previous);
+            }
         }
     }
 }

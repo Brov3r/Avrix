@@ -47,7 +47,7 @@ class CompositeClassProviderConcurrencyTest {
         CountDownLatch readStarted = new CountDownLatch(1);
         CountDownLatch releaseRead = new CountDownLatch(1);
         AtomicReference<KnotClassLoader> activeLoader = new AtomicReference<>();
-        ExecutorService executor = Executors.newSingleThreadExecutor();
+        ExecutorService executor = Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
         try (KnotClassLoader firstLoader = new BlockingKnotClassLoader(
                 new URL[]{firstDirectory.toUri().toURL()}, PARENT, RESOURCE_PATH, readStarted, releaseRead);
              KnotClassLoader secondLoader = new KnotClassLoader(
@@ -68,6 +68,7 @@ class CompositeClassProviderConcurrencyTest {
         } finally {
             releaseRead.countDown();
             executor.shutdownNow();
+            assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).as("bytecode reader cleanup").isTrue();
         }
     }
 
@@ -81,7 +82,7 @@ class CompositeClassProviderConcurrencyTest {
 
         CountDownLatch readStarted = new CountDownLatch(1);
         CountDownLatch releaseRead = new CountDownLatch(1);
-        ExecutorService executor = Executors.newSingleThreadExecutor();
+        ExecutorService executor = Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
         try (KnotClassLoader loader = new BlockingKnotClassLoader(
                 new URL[0], PARENT, resourcePath, readStarted, releaseRead)) {
             CompositeClassProvider provider = new CompositeClassProvider(loader);
@@ -100,6 +101,7 @@ class CompositeClassProviderConcurrencyTest {
         } finally {
             releaseRead.countDown();
             executor.shutdownNow();
+            assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).as("bytecode reader cleanup").isTrue();
         }
     }
 
@@ -163,6 +165,13 @@ class CompositeClassProviderConcurrencyTest {
             this.releaseRead = releaseRead;
         }
 
+        /**
+         * Resolves the resource once before pausing the first watched read.
+         *
+         * @param name requested resource path
+         * @return the resource selected before any concurrent loader or classpath change
+         * @throws IllegalStateException if the paused read cannot be released
+         */
         @Override
         public URL findResource(String name) {
             URL resource = super.findResource(name);

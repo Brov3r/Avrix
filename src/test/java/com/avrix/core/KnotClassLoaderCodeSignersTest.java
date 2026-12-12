@@ -11,24 +11,21 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.CodeSigner;
 import java.security.CodeSource;
 import java.security.cert.Certificate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verification that classes loaded by {@link KnotClassLoader} lose JAR code signers in their protection domain.
+ * Verifies that loaded classes retain exactly the signers verified by the JDK.
  */
 @DisplayName("KnotClassLoader signed JAR protection domain")
 class KnotClassLoaderCodeSignersTest {
@@ -89,6 +86,7 @@ class KnotClassLoaderCodeSignersTest {
             Class<?> loaded = loader.loadClass(ProbeClass.class.getName());
             CodeSource source = loaded.getProtectionDomain().getCodeSource();
             assertThat(source).isNotNull();
+            assertThat(source.getCertificates()).containsExactly(entryCertificates);
             knotSigners = source.getCodeSigners();
         }
         assertThat(knotSigners).as("KnotClassLoader code signers").isNotNull().isNotEmpty();
@@ -102,6 +100,7 @@ class KnotClassLoaderCodeSignersTest {
             standardSigners = source.getCodeSigners();
         }
         assertThat(standardSigners).as("standard URLClassLoader code signers").isNotEmpty();
+        assertThat(knotSigners).containsExactly(standardSigners);
     }
 
     private static Path findJdkTool(String name) {
@@ -112,21 +111,7 @@ class KnotClassLoaderCodeSignersTest {
         return Files.isRegularFile(path) ? path : null;
     }
 
-    private static void runTool(Path tool, List<String> arguments) throws IOException, InterruptedException {
-        List<String> command = new ArrayList<>();
-        command.add(tool.toString());
-        command.addAll(arguments);
-        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-        String output;
-        try (InputStream stream = process.getInputStream()) {
-            output = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-        }
-        if (!process.waitFor(60, TimeUnit.SECONDS)) {
-            process.destroyForcibly();
-            throw new IllegalStateException("Timed out: " + command + System.lineSeparator() + output);
-        }
-        if (process.exitValue() != 0) {
-            throw new IllegalStateException("Tool failed: " + command + System.lineSeparator() + output);
-        }
+    private void runTool(Path tool, List<String> arguments) throws IOException, InterruptedException {
+        LoadingTestProcesses.runTool(tool, arguments, tempDir);
     }
 }

@@ -13,7 +13,11 @@ public class PluginAEntrypoint implements Plugin {
      */
     public static String executionResult;
 
-    /** {@inheritDoc} */
+    /**
+     * Captures the service result to verify cross-plugin mixin interception.
+     *
+     * @param pluginData plugin context, unused by this fixture
+     */
     @Override
     public void onInitialize(PluginData pluginData) {
         BasePluginService service = new BasePluginService();

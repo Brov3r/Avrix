@@ -53,13 +53,13 @@ class KnotClassLoaderConcurrentRegistrationTest {
 
         KnotClassLoader loader = new KnotClassLoader(new URL[0], getClass().getClassLoader());
         CountDownLatch start = new CountDownLatch(1);
-        ExecutorService executor = Executors.newFixedThreadPool(WORKERS);
+        ExecutorService executor = Executors.newFixedThreadPool(WORKERS, Thread.ofVirtual().factory());
         try {
             List<Callable<Void>> tasks = new ArrayList<>();
             for (int worker = 0; worker < WORKERS; worker++) {
                 int base = worker * RESOURCES_PER_WORKER;
                 tasks.add(() -> {
-                    start.await();
+                    assertThat(start.await(10, TimeUnit.SECONDS)).as("registration start").isTrue();
                     for (int index = base; index < base + RESOURCES_PER_WORKER; index++) {
                         loader.addURL(directories.get(index).toUri().toURL());
                         URL resolved = loader.findResource("res-" + index + ".txt");
@@ -82,8 +82,13 @@ class KnotClassLoaderConcurrentRegistrationTest {
                 future.get(30, TimeUnit.SECONDS);
             }
         } finally {
+            start.countDown();
             executor.shutdownNow();
-            loader.close();
+            try {
+                assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).as("registration worker cleanup").isTrue();
+            } finally {
+                loader.close();
+            }
         }
 
         for (int index = 0; index < total; index++) {

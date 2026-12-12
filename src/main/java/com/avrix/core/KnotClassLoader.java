@@ -4,21 +4,25 @@ import com.avrix.utils.FatalErrors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.JarURLConnection;
+import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.CodeSigner;
 import java.security.CodeSource;
 import java.security.ProtectionDomain;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -33,6 +37,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.jar.Manifest;
 import java.util.zip.ZipFile;
 
 /**
@@ -57,6 +62,9 @@ public class KnotClassLoader extends URLClassLoader {
     private final Set<String> registeredUrls = ConcurrentHashMap.newKeySet();
     private final Set<String> diagnosedResources = ConcurrentHashMap.newKeySet();
     private final Map<String, IndexedClassResource> classResourceIndex = new ConcurrentHashMap<>();
+    private final List<IndexedClassResource> pendingClasslessUrls = new ArrayList<>(); // guarded by this
+    private final Map<String, URL> definedClassResources = new ConcurrentHashMap<>();
+    private final Map<String, ProtectionDomain> packageDomains = new ConcurrentHashMap<>();
     private final Map<Path, JarFile> cachedJarFiles = new HashMap<>(); // guarded by jarCacheLock
     private final Object jarCacheLock = new Object();
     private final AtomicLong classpathVersion = new AtomicLong();
@@ -101,7 +109,7 @@ public class KnotClassLoader extends URLClassLoader {
     }
 
     /**
-     * Sets the bytecode transformer applied to locally defined classes.
+     * Sets the transformer used for local bytecode and registered synthetic class generation.
      *
      * @param classTransformer transformer to use, or {@code null} to disable transformation
      */
@@ -222,6 +230,7 @@ public class KnotClassLoader extends URLClassLoader {
      * Indexing trades one JAR scan for constant-time class resource lookup. It is intended for archives whose classes
      * are resolved frequently, especially plugin archives that register mixins. The call has no effect once the loader
      * is closed.
+     * Proven classless archives without implicit lookup dependencies do not block later class indexes.
      *
      * @param url                 classpath URL to add
      * @param indexClassResources whether class entries of a file-based JAR should be indexed
@@ -235,8 +244,9 @@ public class KnotClassLoader extends URLClassLoader {
     /**
      * Adds a URL to the local classpath and optionally indexes the provided class entries.
      * <p>
-     * Passing pre-collected class entries avoids rescanning the JAR. Its manifest is still checked to preserve
-     * standard classpath ordering. The call has no effect once the loader is closed.
+     * Passing pre-collected class entries avoids rescanning nonempty class indexes. Empty indexes are verified
+     * against the archive before it is treated as classless. Its manifest is checked to preserve standard classpath
+     * ordering. The call has no effect once the loader is closed.
      *
      * @param url                 classpath URL to add
      * @param indexClassResources whether class entries of a file-based JAR should be indexed
@@ -300,15 +310,34 @@ public class KnotClassLoader extends URLClassLoader {
 
         boolean indexed = false;
         if (indexClassResources) {
+            verifyPendingClasslessUrls();
             indexed = (classEntries != null)
                     ? indexClassResources(url, urlPosition, classEntries, multiRelease)
                     : indexClassResources(url, urlPosition);
+        } else if (firstNonIndexedUrlPosition == Integer.MAX_VALUE
+                && !Boolean.TRUE.equals(multiRelease)
+                && (classEntries == null || classEntries.isEmpty())
+                && "file".equalsIgnoreCase(url.getProtocol())) {
+            // Earlier indexes remain safe; no later index is published before these URLs are verified.
+            pendingClasslessUrls.add(new IndexedClassResource(url, urlPosition));
+            indexed = true;
         }
         if (!indexed) {
             firstNonIndexedUrlPosition = Math.min(firstNonIndexedUrlPosition, urlPosition);
+            pendingClasslessUrls.clear();
         }
         classpathVersion.incrementAndGet();
         LOGGER.trace("Added URL to classpath: [{}]", formatDisplayName(url));
+    }
+
+    private void verifyPendingClasslessUrls() {
+        for (IndexedClassResource pending : pendingClasslessUrls) {
+            if (!isClasslessJar(pending.url(), null)) {
+                firstNonIndexedUrlPosition = pending.urlPosition();
+                break;
+            }
+        }
+        pendingClasslessUrls.clear();
     }
 
     /**
@@ -323,12 +352,12 @@ public class KnotClassLoader extends URLClassLoader {
     }
 
     /**
-     * Checks whether a class has already been defined by this class loader.
+     * Checks whether this loader has already initiated a class, including parent-defined classes.
      *
      * <p>This method does not trigger loading and is safe to call from bytecode transformers.
      *
      * @param className binary class name
-     * @return {@code true} when the class is already defined locally
+     * @return {@code true} when the JVM has recorded this loader as an initiating loader
      * @throws NullPointerException if {@code className} is null
      */
     public boolean isClassLoaded(String className) {
@@ -382,7 +411,8 @@ public class KnotClassLoader extends URLClassLoader {
             String jarBase = "jar:" + path.toUri().toASCIIString() + "!/";
             try (JarFile jar = new JarFile(path.toFile(), false)) {
                 if (requiresStandardLookup(jar)) {
-                    LOGGER.debug("Skipping class index for JAR requiring standard lookup [{}]", formatDisplayName(url));
+                    LOGGER.debug("Skipping class index for JAR requiring standard lookup [{}]",
+                            formatDisplayName(url));
                     return false;
                 }
 
@@ -443,12 +473,18 @@ public class KnotClassLoader extends URLClassLoader {
             }
             try (JarFile jar = new JarFile(path.toFile(), false)) {
                 if (requiresStandardLookup(jar)) {
-                    LOGGER.debug("Skipping class index for JAR requiring standard lookup [{}]", formatDisplayName(url));
+                    LOGGER.debug("Skipping class index for JAR requiring standard lookup [{}]",
+                            formatDisplayName(url));
                     return false;
+                }
+                if (classEntries.isEmpty()) {
+                    // A supplied empty list may be incomplete; only the archive proves it cannot shadow classes.
+                    return hasNoClassLookupEntries(jar);
                 }
             }
 
             String jarBase = "jar:" + path.toUri().toASCIIString() + "!/";
+            boolean indexedClass = false;
             for (String entryName : classEntries) {
                 if (entryName == null
                         || !entryName.endsWith(".class")
@@ -461,8 +497,9 @@ public class KnotClassLoader extends URLClassLoader {
                         entryName,
                         new IndexedClassResource(URI.create(jarBase + entryName).toURL(), urlPosition)
                 );
+                indexedClass = true;
             }
-            return true;
+            return indexedClass || isClasslessJar(url, null);
         } catch (Exception e) {
             LOGGER.debug("Failed to index class resources for [{}]", formatDisplayName(url), e);
             return false;
@@ -493,13 +530,13 @@ public class KnotClassLoader extends URLClassLoader {
     @Override
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
         synchronized (getClassLoadingLock(name)) {
-            // Check if class was already loaded in this ClassLoader
+            // Reusing a local definition prevents duplicate definition during recursive or concurrent resolution.
             Class<?> loadedClass = findLoadedClass(name);
             if (loadedClass != null) {
                 return loadedClass;
             }
 
-            // Delegate strict JVM runtime and protected loader/logging libraries directly to the parent
+            // Shared runtime and loader types must keep the parent's class identity.
             if (loadingPolicy.delegatesToParent(name)) {
                 try {
                     return getParent().loadClass(name);
@@ -508,7 +545,7 @@ public class KnotClassLoader extends URLClassLoader {
                 }
             }
 
-            // Transform and define class locally in this Knot domain (game classes, plugins, javax.*, etc.)
+            // Local game/plugin definitions must pass through transformers before parent fallback can bypass them.
             try {
                 Class<?> localClass = findClass(name);
                 if (resolve) {
@@ -516,18 +553,20 @@ public class KnotClassLoader extends URLClassLoader {
                 }
                 return localClass;
             } catch (ClassNotFoundException _) {
-                // Fallback to parent ClassLoader for other platform dependencies
+                // Platform dependencies may lack local resources even when their prefix is not reserved.
                 return super.loadClass(name, resolve);
             }
         }
     }
 
     /**
-     * Finds and defines a class from local classpath resources, applying mixin transformations before definition.
+     * Defines transformed local bytecode or a registered synthetic class when no local resource exists.
      *
      * @param name binary name of the class
      * @return the defined class
-     * @throws ClassNotFoundException if no class resource exists for the given name
+     * @throws ClassNotFoundException if no local resource or registered synthetic definition exists
+     * @throws IllegalStateException if a registered synthetic class cannot be generated
+     * @throws SecurityException if the definition violates package sealing or signer consistency
      */
     @Override
     protected Class<?> findClass(String name) throws ClassNotFoundException {
@@ -535,6 +574,26 @@ public class KnotClassLoader extends URLClassLoader {
         URL resource = findResource(resourcePath);
 
         if (resource == null) {
+            ClassTransformer transformer = classTransformer;
+            byte[] generated = closed || transformer == null ? null : transformer.generateClass(name);
+            if (generated != null) {
+                int separator = name.lastIndexOf('.');
+                String packageName = separator < 0 ? "" : name.substring(0, separator);
+                ProtectionDomain domain = packageDomains.get(packageName);
+                if (domain == null) {
+                    domain = new ProtectionDomain(new CodeSource(null, (CodeSigner[]) null), null, this, null);
+                }
+                // Generated helpers extend the hosting package, including its sealing and signer identity.
+                definePackageIfNecessary(name, null, domain.getCodeSource().getLocation());
+                URL generatedResource = generatedResource(name, generated);
+                definedClassResources.put(name, generatedResource);
+                try {
+                    return defineClass(name, generated, 0, generated.length, domain);
+                } catch (RuntimeException | Error failure) {
+                    definedClassResources.remove(name, generatedResource);
+                    throw failure;
+                }
+            }
             throw new ClassNotFoundException(name);
         }
 
@@ -545,16 +604,116 @@ public class KnotClassLoader extends URLClassLoader {
             byte[] transformedBytes = transformClass(name, rawBytes);
             byte[] finalBytes = (transformedBytes != null) ? transformedBytes : rawBytes;
 
-            definePackageIfNecessary(name);
-
             URL codeSourceUrl = extractCodeSourceUrl(resource, connection);
+            definePackageIfNecessary(name, classResource.manifest(), codeSourceUrl);
             CodeSource codeSource = new CodeSource(codeSourceUrl, classResource.codeSigners());
             ProtectionDomain domain = new ProtectionDomain(codeSource, null, this, null);
 
-            return defineClass(name, finalBytes, 0, finalBytes.length, domain);
+            definedClassResources.put(name, resource);
+            try {
+                Class<?> defined = defineClass(name, finalBytes, 0, finalBytes.length, domain);
+                int separator = name.lastIndexOf('.');
+                packageDomains.putIfAbsent(separator < 0 ? "" : name.substring(0, separator), domain);
+                return defined;
+            } catch (RuntimeException | Error failure) {
+                definedClassResources.remove(name, resource);
+                throw failure;
+            }
 
         } catch (IOException e) {
             throw new ClassNotFoundException("Failed to read bytecode for: " + name, e);
+        }
+    }
+
+    private static boolean isClasslessJar(URL url, Collection<String> classEntries) {
+        if (!"file".equalsIgnoreCase(url.getProtocol())) {
+            return false;
+        }
+        try {
+            if (classEntries != null && !classEntries.isEmpty()) {
+                return false;
+            }
+            Path path = Paths.get(url.toURI());
+            if (!Files.isRegularFile(path)) {
+                return false;
+            }
+            try (JarFile jar = new JarFile(path.toFile(), false)) {
+                return !requiresStandardLookup(jar) && hasNoClassLookupEntries(jar);
+            }
+        } catch (Exception failure) {
+            LOGGER.debug("Could not verify a classless JAR [{}]", formatDisplayName(url), failure);
+            return false;
+        }
+    }
+
+    private static boolean hasNoClassLookupEntries(JarFile jar) {
+        // Index metadata or a class-like directory is not proof of an inert classpath entry.
+        if (jar.getJarEntry("META-INF/INDEX.LIST") != null) {
+            return false;
+        }
+        return jar.stream().noneMatch(entry -> entry.getName().endsWith(".class")
+                || entry.getName().endsWith(".class/"));
+    }
+
+    /**
+     * Resolves resources while preserving the bytecode source of already initiated classes.
+     *
+     * <p>Non-class resources and classes not yet initiated retain standard parent-first resource lookup.
+     * This method never initiates a class to determine its source.
+     *
+     * @param name resource path
+     * @return the bound class resource or the first ordinary resource, or {@code null} when absent
+     * @throws NullPointerException if {@code name} is null
+     */
+    @Override
+    public URL getResource(String name) {
+        if (name.endsWith(".class")) {
+            String className = name.substring(0, name.length() - 6).replace('/', '.');
+            Class<?> initiated = findLoadedClass(className);
+            if (initiated != null) {
+                return initiated.getClassLoader() == this
+                        ? definedClassResources.get(className)
+                        : initiated.getResource("/" + name);
+            }
+        }
+        return super.getResource(name);
+    }
+
+    private static URL generatedResource(String name, byte[] bytes) {
+        // Bytecode consumers must read the same generated definition without invoking the generator again.
+        try {
+            return URL.of(URI.create("avrix-generated:/" + name.replace('.', '/') + ".class"), new URLStreamHandler() {
+                /**
+                 * Opens the bytecode resource of an already generated class.
+                 *
+                 * @param url generated class resource URL
+                 * @return connection exposing the generated bytecode
+                 */
+                @Override
+                protected URLConnection openConnection(URL url) {
+                    return new URLConnection(url) {
+                        /**
+                         * Marks this in-memory connection as connected.
+                         */
+                        @Override
+                        public void connect() {
+                            connected = true;
+                        }
+
+                        /**
+                         * Returns an independent stream over the generated bytecode.
+                         *
+                         * @return bytecode stream owned by the caller
+                         */
+                        @Override
+                        public InputStream getInputStream() {
+                            return new ByteArrayInputStream(bytes);
+                        }
+                    };
+                }
+            });
+        } catch (MalformedURLException failure) {
+            throw new IllegalStateException("Cannot expose generated class resource: " + name, failure);
         }
     }
 
@@ -633,6 +792,14 @@ public class KnotClassLoader extends URLClassLoader {
         }
 
         connection.setUseCaches(false);
+        Manifest manifest = null;
+        if (connection instanceof JarURLConnection jarConnection) {
+            try {
+                manifest = jarConnection.getManifest();
+            } catch (UnsupportedOperationException failure) {
+                LOGGER.trace("JAR connection does not expose package metadata for [{}]", connection.getURL(), failure);
+            }
+        }
         byte[] bytes;
         try (InputStream inputStream = connection.getInputStream();
                 ByteArrayOutputStream buffer = new ByteArrayOutputStream(Math.max(4096, inputStream.available()))) {
@@ -643,12 +810,12 @@ public class KnotClassLoader extends URLClassLoader {
         if (connection instanceof JarURLConnection jarConnection) {
             try {
                 JarEntry entry = jarConnection.getJarEntry();
-                return new ClassResource(bytes, entry == null ? null : entry.getCodeSigners());
+                return new ClassResource(bytes, entry == null ? null : entry.getCodeSigners(), manifest);
             } catch (IOException | RuntimeException e) {
                 LOGGER.trace("Unable to read JAR entry metadata for [{}]", connection.getURL(), e);
             }
         }
-        return new ClassResource(bytes, null);
+        return new ClassResource(bytes, null, manifest);
     }
 
     /**
@@ -677,7 +844,7 @@ public class KnotClassLoader extends URLClassLoader {
             inputStream.transferTo(buffer);
             bytes = buffer.toByteArray();
         }
-        return new ClassResource(bytes, entry.getCodeSigners());
+        return new ClassResource(bytes, entry.getCodeSigners(), jarFile.getManifest());
     }
 
     /**
@@ -766,17 +933,46 @@ public class KnotClassLoader extends URLClassLoader {
      * @param className binary name of the target class
      */
     private void definePackageIfNecessary(String className) {
+        definePackageIfNecessary(className, null, null);
+    }
+
+    private void definePackageIfNecessary(String className, Manifest manifest, URL source) {
         int lastDot = className.lastIndexOf('.');
         if (lastDot != -1) {
             String packageName = className.substring(0, lastDot);
-            if (getDefinedPackage(packageName) == null) {
+            Package defined = getDefinedPackage(packageName);
+            if (defined == null) {
                 try {
-                    definePackage(packageName, null, null, null, null, null, null, null);
-                } catch (IllegalArgumentException _) {
-                    // Package defined concurrently by another thread
+                    defined = manifest == null
+                            ? definePackage(packageName, null, null, null, null, null, null, null)
+                            : definePackage(packageName, manifest, source);
+                } catch (IllegalArgumentException failure) {
+                    defined = getDefinedPackage(packageName);
+                    if (defined == null && manifest != null) {
+                        throw failure;
+                    }
                 }
             }
+            if (defined != null && defined.isSealed()) {
+                if (source == null || !defined.isSealed(source)) {
+                    throw new SecurityException("Sealing violation for package: " + packageName);
+                }
+            } else if (isSealed(packageName, manifest)) {
+                throw new SecurityException("Cannot seal already defined package: " + packageName);
+            }
         }
+    }
+
+    private static boolean isSealed(String packageName, Manifest manifest) {
+        if (manifest == null) {
+            return false;
+        }
+        Attributes attributes = manifest.getAttributes(packageName.replace('.', '/') + "/");
+        String sealed = attributes == null ? null : attributes.getValue(Attributes.Name.SEALED);
+        if (sealed == null) {
+            sealed = manifest.getMainAttributes().getValue(Attributes.Name.SEALED);
+        }
+        return "true".equalsIgnoreCase(sealed);
     }
 
     /**
@@ -815,6 +1011,7 @@ public class KnotClassLoader extends URLClassLoader {
         }
 
         classResourceIndex.clear();
+        pendingClasslessUrls.clear();
         firstNonIndexedUrlPosition = Integer.MAX_VALUE;
 
         IOException failure = null;
@@ -876,7 +1073,8 @@ public class KnotClassLoader extends URLClassLoader {
      *
      * @param bytes       raw class bytes
      * @param codeSigners code signers, or {@code null} for unsigned resources
+     * @param manifest    archive package metadata, or {@code null} for non-JAR resources
      */
-    private record ClassResource(byte[] bytes, CodeSigner[] codeSigners) {
+    private record ClassResource(byte[] bytes, CodeSigner[] codeSigners, Manifest manifest) {
     }
 }

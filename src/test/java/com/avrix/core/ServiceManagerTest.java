@@ -17,11 +17,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ServiceManagerTest {
 
     interface DummyService {
+        /**
+         * Returns the fixture response.
+         *
+         * @return the service's response marker
+         */
         String ping();
     }
 
     static class DummyServiceImpl implements DummyService {
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture response.
+         *
+         * @return {@code pong}
+         */
         @Override
         public String ping() {
             return "pong";

@@ -1,19 +1,16 @@
 package com.avrix.mixin;
 
 import com.avrix.core.KnotClassLoader;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import test.game.TargetGameService;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
-import java.net.URLConnection;
-import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -25,23 +22,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class CompositeClassProviderEdgeTest {
 
     private static final ClassLoader PARENT = CompositeClassProviderEdgeTest.class.getClassLoader();
-
-    @TempDir
-    Path tempDir;
-
-    private boolean originalJarUseCaches;
-
-    @BeforeEach
-    void setUp() {
-        // JarURLConnection caches open archives by default, which keeps file locks on Windows.
-        originalJarUseCaches = URLConnection.getDefaultUseCaches("jar");
-        URLConnection.setDefaultUseCaches("jar", false);
-    }
-
-    @AfterEach
-    void tearDown() {
-        URLConnection.setDefaultUseCaches("jar", originalJarUseCaches);
-    }
 
     @Test
     @DisplayName("Should fall back to the platform class loader when the knot loader misses")
@@ -56,16 +36,24 @@ class CompositeClassProviderEdgeTest {
         }
     }
 
-    @Test
-    @DisplayName("Should surface a class-not-found error when every lookup path misses")
-    void shouldFailWhenEveryResourceLookupMisses() throws Exception {
-        try (KnotClassLoader loader = new ThrowingResourceKnotClassLoader(
-                new URL[0], new NoResourceParentClassLoader())) {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("Should handle an executed parent lookup failure with or without a platform fallback")
+    void shouldHandleParentResourceLookupFailure(boolean platformFallback) throws Exception {
+        String name = platformFallback ? "java.lang.String" : "missing.edge.AbsentClass";
+        ThrowingResourceParent parent = new ThrowingResourceParent();
+        try (KnotClassLoader loader = new KnotClassLoader(new URL[0], parent)) {
             CompositeClassProvider provider = new CompositeClassProvider(loader);
 
-            assertThatThrownBy(() -> provider.getClass("missing.edge.AbsentClass"))
-                    .isInstanceOf(ClassNotFoundException.class)
-                    .hasMessageContaining("Bytecode not found");
+            if (platformFallback) {
+                assertThat(provider.getClass(name)).isEqualTo(readClassBytes(String.class));
+            } else {
+                assertThatThrownBy(() -> provider.getClass(name))
+                        .isInstanceOf(ClassNotFoundException.class)
+                        .hasMessageContaining("Bytecode not found");
+            }
+            assertThat(parent.lookups).as("the failing URL lookup must actually execute").isPositive();
+            assertThat(parent.lastResource).isEqualTo(name.replace('.', '/') + ".class");
         }
     }
 
@@ -109,7 +97,7 @@ class CompositeClassProviderEdgeTest {
     private static byte[] readClassBytes(Class<?> type) throws IOException {
         String resourcePath = type.getName().replace('.', '/').concat(".class");
 
-        try (InputStream inputStream = PARENT.getResourceAsStream(resourcePath)) {
+        try (InputStream inputStream = type.getResourceAsStream("/" + resourcePath)) {
             if (inputStream == null) {
                 throw new IOException("Class resource not found: " + resourcePath);
             }
@@ -134,6 +122,12 @@ class CompositeClassProviderEdgeTest {
             super(ClassLoader.getPlatformClassLoader());
         }
 
+        /**
+         * Hides every resource so later lookup stages must supply the bytes.
+         *
+         * @param name requested resource path
+         * @return {@code null} because this fixture hides resources
+         */
         @Override
         public URL getResource(String name) {
             return null;
@@ -141,16 +135,27 @@ class CompositeClassProviderEdgeTest {
     }
 
     /**
-     * Knot loader whose resource lookup fails, forcing the composite provider to handle a read error.
+     * Parent whose URL lookup records the request before raising a recoverable failure.
      */
-    private static final class ThrowingResourceKnotClassLoader extends KnotClassLoader {
+    private static final class ThrowingResourceParent extends ClassLoader {
+        private int lookups;
+        private String lastResource;
 
-        ThrowingResourceKnotClassLoader(URL[] urls, ClassLoader parent) {
-            super(urls, parent);
+        private ThrowingResourceParent() {
+            super(ClassLoader.getPlatformClassLoader());
         }
 
+        /**
+         * Records and rejects a resource URL lookup.
+         *
+         * @param name requested resource path
+         * @return no URL because lookup always fails
+         * @throws IllegalStateException always to simulate a failing parent lookup
+         */
         @Override
-        public InputStream getResourceAsStream(String name) {
+        public URL getResource(String name) {
+            lookups++;
+            lastResource = name;
             throw new IllegalStateException("Simulated resource lookup failure");
         }
     }

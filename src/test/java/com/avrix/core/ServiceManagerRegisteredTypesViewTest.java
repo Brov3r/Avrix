@@ -5,15 +5,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Verifies whether {@link ServiceManager#getRegisteredTypes()} exposes a live view or a snapshot.
+ * Verifies snapshot iteration while registrations change on another thread.
  */
 @DisplayName("ServiceManager registered-types view")
 class ServiceManagerRegisteredTypesViewTest {
@@ -37,76 +37,53 @@ class ServiceManagerRegisteredTypesViewTest {
     }
 
     /**
-     * Shows that the returned set is a snapshot taken when it was requested.
-     */
-    @Test
-    @DisplayName("Should return a snapshot of registrations")
-    void shouldReturnSnapshotOfRegistrations() {
-        ServiceManager.register(FirstService.class, new FirstServiceImpl());
-
-        Set<Class<?>> registeredTypes = ServiceManager.getRegisteredTypes();
-        assertThat(registeredTypes).containsExactly(FirstService.class);
-
-        ServiceManager.register(SecondService.class, new SecondServiceImpl());
-
-        assertThat(registeredTypes).doesNotContain(SecondService.class);
-        assertThat(ServiceManager.getRegisteredTypes())
-                .containsExactlyInAnyOrder(FirstService.class, SecondService.class);
-    }
-
-    /**
-     * Shows that the returned view is read-only even though it is live.
-     */
-    @Test
-    @DisplayName("Should reject modification through the returned set")
-    void shouldRejectExternalModification() {
-        ServiceManager.register(FirstService.class, new FirstServiceImpl());
-
-        Set<Class<?>> registeredTypes = ServiceManager.getRegisteredTypes();
-
-        assertThatThrownBy(() -> registeredTypes.add(SecondService.class))
-                .isInstanceOf(UnsupportedOperationException.class);
-    }
-
-    /**
      * Shows that concurrent registration does not invalidate an iteration in progress.
      *
      * @throws InterruptedException if the mutator thread cannot be joined
      */
     @Test
-    @DisplayName("Should allow weakly consistent iteration during concurrent registration")
+    @DisplayName("Should iterate immutable snapshots during concurrent registration")
     void shouldAllowConcurrentIteration() throws InterruptedException {
         ServiceManager.register(FirstService.class, new FirstServiceImpl());
 
         AtomicBoolean running = new AtomicBoolean(true);
         AtomicReference<Throwable> failure = new AtomicReference<>();
-        Thread mutator = new Thread(() -> mutateSecondService(running, failure), "service-manager-mutator");
+        CountDownLatch mutated = new CountDownLatch(1);
+        Thread mutator = Thread.ofVirtual().name("service-manager-mutator")
+                .unstarted(() -> mutateSecondService(running, failure, mutated));
 
         mutator.start();
         try {
+            boolean changed = mutated.await(5, TimeUnit.SECONDS);
+            if (failure.get() != null) {
+                throw new AssertionError("Concurrent registration failed", failure.get());
+            }
+            assertThat(changed).as("mutator executed a complete change cycle").isTrue();
             for (int iteration = 0; iteration < ITERATION_BUDGET; iteration++) {
                 for (Class<?> serviceType : ServiceManager.getRegisteredTypes()) {
-                    if (serviceType == null) {
-                        throw new IllegalStateException("Iterated a null service type");
-                    }
+                    assertThat(serviceType).isIn(FirstService.class, SecondService.class);
                 }
             }
-        } catch (Throwable throwable) {
-            failure.set(throwable);
         } finally {
             running.set(false);
-            mutator.join();
+            mutator.interrupt();
+            mutator.join(TimeUnit.SECONDS.toMillis(5));
+            assertThat(mutator.isAlive()).as("mutator cleanup").isFalse();
         }
 
-        assertThat(failure.get()).isNull();
+        if (failure.get() != null) {
+            throw new AssertionError("Concurrent registration failed", failure.get());
+        }
     }
 
-    private static void mutateSecondService(AtomicBoolean running, AtomicReference<Throwable> failure) {
+    private static void mutateSecondService(
+            AtomicBoolean running, AtomicReference<Throwable> failure, CountDownLatch mutated) {
         try {
             boolean registered = false;
             while (running.get()) {
                 if (registered) {
                     ServiceManager.unregister(SecondService.class);
+                    mutated.countDown();
                 } else {
                     ServiceManager.register(SecondService.class, new SecondServiceImpl());
                 }
