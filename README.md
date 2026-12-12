@@ -12,8 +12,6 @@
     <img alt="GitHub License" src="https://img.shields.io/github/license/Brov3r/Avrix">
 </p>
 
-<img align="right" src="./assets/avrix-logo.png" alt="Avrix logo" width="105" />
-
 **Avrix** loads Java plugins and applies mixins for Project Zomboid clients and dedicated servers.
 
 <sub>Note: AI tools were used during the development of Avrix.</sub>
