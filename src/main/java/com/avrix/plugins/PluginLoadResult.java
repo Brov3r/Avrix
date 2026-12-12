@@ -16,6 +16,10 @@ public record PluginLoadResult(String pluginId, PluginLoadStatus status, String 
     /**
      * Creates a validated load result.
      *
+     * @param pluginId plugin identifier, or archive name when metadata is unavailable
+     * @param status load outcome
+     * @param message diagnostic details, or {@code null} for an empty message
+     * @param error failure cause, or {@code null} when no cause is recorded
      * @throws NullPointerException if {@code pluginId} or {@code status} is null
      */
     public PluginLoadResult {
@@ -29,6 +33,7 @@ public record PluginLoadResult(String pluginId, PluginLoadStatus status, String 
      *
      * @param pluginId plugin identifier
      * @return loaded result
+     * @throws NullPointerException if {@code pluginId} is null
      */
     public static PluginLoadResult loaded(String pluginId) {
         return new PluginLoadResult(pluginId, PluginLoadStatus.LOADED, "Loaded", null);
@@ -40,6 +45,7 @@ public record PluginLoadResult(String pluginId, PluginLoadStatus status, String 
      * @param pluginId plugin identifier
      * @param error    failure cause
      * @return failed result
+     * @throws NullPointerException if {@code pluginId} or {@code error} is null
      */
     public static PluginLoadResult failed(String pluginId, Throwable error) {
         Objects.requireNonNull(error, "Failure cause cannot be null");
@@ -54,6 +60,7 @@ public record PluginLoadResult(String pluginId, PluginLoadStatus status, String 
      * @param pluginId plugin identifier
      * @param reason   skip reason
      * @return skipped result
+     * @throws NullPointerException if {@code pluginId} is null
      */
     public static PluginLoadResult skipped(String pluginId, String reason) {
         return new PluginLoadResult(pluginId, PluginLoadStatus.SKIPPED, reason, null);

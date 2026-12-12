@@ -5,8 +5,8 @@ import com.avrix.core.Metadata;
 /**
  * Decides whether a discovered plugin archive may be loaded.
  * <p>
- * The loader core uses a trusted-only gate by default: archives from the manually managed {@code plugins/}
- * directory load, while archives discovered from game mods are denied unless the provider supplies a stricter gate.
+ * The default plugin manager's fallback policy approves archives from the manually managed {@code plugins/}
+ * directory and denies other sources. Game providers may explicitly supply a different approval policy.
  */
 public interface PluginApprovalGate {
 

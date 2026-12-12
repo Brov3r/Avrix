@@ -22,10 +22,12 @@ import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.jar.JarEntry;
@@ -53,6 +55,7 @@ class DefaultPluginManagerBranchesTest {
     private Path pluginsDirectory;
     private KnotClassLoader classLoader;
     private ClassLoader originalContextClassLoader;
+    private final List<DefaultPluginManager> managers = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -65,11 +68,15 @@ class DefaultPluginManagerBranchesTest {
     @AfterEach
     void tearDown() throws IOException {
         try {
-            if (classLoader != null) {
-                classLoader.close();
-            }
+            managers.forEach(DefaultPluginManager::close);
         } finally {
-            Thread.currentThread().setContextClassLoader(originalContextClassLoader);
+            try {
+                if (classLoader != null) {
+                    classLoader.close();
+                }
+            } finally {
+                Thread.currentThread().setContextClassLoader(originalContextClassLoader);
+            }
         }
     }
 
@@ -144,11 +151,18 @@ class DefaultPluginManagerBranchesTest {
                 new PluginScanner(config),
                 new PluginManifestParser()
         ) {
+            /**
+             * Returns a core descriptor to exercise the execution-queue guard.
+             *
+             * @param candidates discovered user descriptors, unused by this fixture
+             * @return the registered loader descriptor only
+             */
             @Override
             public List<Metadata> resolvePluginLoadOrder(List<Metadata> candidates) {
                 return List.of(coreMetadata);
             }
         };
+        managers.add(manager);
 
         manager.init();
         createPluginJar(pluginsDirectory.resolve("real-plugin.jar"), "real-plugin");
@@ -369,8 +383,8 @@ class DefaultPluginManagerBranchesTest {
     }
 
     @Test
-    @DisplayName("Should return null icon URI when the configured icon name cannot form a URI")
-    void shouldReturnNullIconUriForInvalidIconName() throws Exception {
+    @DisplayName("Should return null icon URI when the archive cannot be inspected")
+    void shouldReturnNullIconUriForMissingArchive() throws Exception {
         DefaultPluginManager manager = createManager(pluginsDirectory, false, "icon name.png");
 
         Object iconUri = invoke(
@@ -383,8 +397,31 @@ class DefaultPluginManagerBranchesTest {
         assertThat(iconUri).isNull();
     }
 
+    @Test
+    @DisplayName("Should encode a space in an existing archive icon entry")
+    void shouldBuildUsableIconUriForSpacedEntry() throws Exception {
+        String iconName = "icon name.png";
+        DefaultPluginManager manager = createManager(pluginsDirectory, false, iconName);
+        Path archive = tempRoot.resolve("plugin.jar");
+        try (JarOutputStream output = new JarOutputStream(Files.newOutputStream(archive))) {
+            output.putNextEntry(new JarEntry(iconName));
+            output.write("ICON".getBytes(StandardCharsets.UTF_8));
+            output.closeEntry();
+        }
+
+        URI icon = (URI) invoke(manager, "buildIconUri", new Class<?>[]{File.class}, archive.toFile());
+
+        assertThat(icon).isNotNull();
+        assertThat(icon.toASCIIString()).endsWith("!/icon%20name.png");
+        var connection = icon.toURL().openConnection();
+        connection.setUseCaches(false);
+        try (var input = connection.getInputStream()) {
+            assertThat(new String(input.readAllBytes(), StandardCharsets.UTF_8)).isEqualTo("ICON");
+        }
+    }
+
     private DefaultPluginManager managerReturning(LoaderConfig config, Metadata metadata) {
-        return new DefaultPluginManager(
+        DefaultPluginManager manager = new DefaultPluginManager(
                 config,
                 classLoader,
                 new TestGameProvider(),
@@ -393,11 +430,19 @@ class DefaultPluginManagerBranchesTest {
                 new PluginScanner(config),
                 new PluginManifestParser()
         ) {
+            /**
+             * Supplies a descriptor with no discovered physical archive to exercise preparation failure handling.
+             *
+             * @param candidates discovered descriptors, unused by this fixture
+             * @return the configured descriptor without an archive mapping
+             */
             @Override
             public List<Metadata> resolvePluginLoadOrder(List<Metadata> candidates) {
                 return List.of(metadata);
             }
         };
+        managers.add(manager);
+        return manager;
     }
 
     private DefaultPluginManager createManager(Path directory, boolean strict, String iconName) {
@@ -405,7 +450,7 @@ class DefaultPluginManagerBranchesTest {
         GameProvider gameProvider = new TestGameProvider();
         LoaderProvider loaderProvider = new DefaultLoaderProvider();
 
-        return new DefaultPluginManager(
+        DefaultPluginManager manager = new DefaultPluginManager(
                 config,
                 classLoader,
                 gameProvider,
@@ -414,6 +459,8 @@ class DefaultPluginManagerBranchesTest {
                 new PluginScanner(config),
                 new PluginManifestParser()
         );
+        managers.add(manager);
+        return manager;
     }
 
     private LoaderConfig config(Path directory, boolean strict, String iconName) {

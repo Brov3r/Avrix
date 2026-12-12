@@ -8,7 +8,11 @@ import com.avrix.plugins.PluginData;
  */
 public class PhaseAEntrypoint implements Plugin {
 
-    /** {@inheritDoc} */
+    /**
+     * Records plugin A's initialization phase.
+     *
+     * @param pluginData plugin context, unused by this fixture
+     */
     @Override
     public void onInitialize(PluginData pluginData) {
         PhaseTracker.record("init:plugin-a");

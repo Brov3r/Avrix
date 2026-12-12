@@ -21,7 +21,11 @@ class PluginDefaultsTest {
     @DisplayName("Should make plugin shutdown a no-op by default")
     void shouldMakePluginShutdownNoOp() {
         Plugin plugin = new Plugin() {
-            /** {@inheritDoc} */
+            /**
+             * Accepts initialization without acquiring resources so default shutdown can be tested.
+             *
+             * @param pluginData unused fixture descriptor
+             */
             @Override
             public void onInitialize(PluginData pluginData) {
             }
@@ -50,28 +54,45 @@ class PluginDefaultsTest {
 
     private static PluginManager minimalPluginManager() {
         return new PluginManager() {
-            /** {@inheritDoc} */
+            /**
+             * Keeps the minimal fixture uninitialized.
+             */
             @Override
             public void init() {
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Performs no discovery so interface defaults are exercised on empty state.
+             */
             @Override
             public void loadPlugins() {
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Ignores load requests without populating fixture state.
+             *
+             * @param container unused plugin descriptor
+             */
             @Override
             public void loadPlugin(PluginData container) {
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Exposes the minimal fixture's empty registry.
+             *
+             * @return an immutable empty registry
+             */
             @Override
             public Map<String, PluginData> getPlugins() {
                 return Map.of();
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Preserves candidate order without resolving dependencies.
+             *
+             * @param candidates fixture descriptors supplied by the caller
+             * @return the supplied candidate list
+             */
             @Override
             public List<Metadata> resolvePluginLoadOrder(List<Metadata> candidates) {
                 return candidates;

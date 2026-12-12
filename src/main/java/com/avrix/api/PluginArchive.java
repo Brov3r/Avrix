@@ -54,7 +54,13 @@ public record PluginArchive(
     /**
      * Creates a validated plugin archive descriptor.
      *
-     * @throws NullPointerException if {@code file} is null
+     * @param file physical plugin archive
+     * @param sourceId source package identifier, or {@code null} for the plugins directory
+     * @param sourceName source display name, or {@code null} when unavailable
+     * @param sourceType source kind; null or blank values become {@code "custom"}
+     * @param attributes source-specific attributes to copy, or {@code null} for an empty map
+     * @param trusted whether the archive comes from a manually trusted source
+     * @throws NullPointerException if {@code file} or an attribute key or value is null
      */
     public PluginArchive {
         Objects.requireNonNull(file, "Plugin archive file cannot be null");
@@ -69,6 +75,7 @@ public record PluginArchive(
      *
      * @param file plugin archive
      * @return trusted archive descriptor
+     * @throws NullPointerException if {@code file} is null
      */
     public static PluginArchive trusted(File file) {
         return new PluginArchive(file, null, null, SOURCE_PLUGINS_DIRECTORY, Map.of(), true);

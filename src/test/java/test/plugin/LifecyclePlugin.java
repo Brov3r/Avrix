@@ -8,13 +8,19 @@ import com.avrix.plugins.PluginData;
  */
 public class LifecyclePlugin implements Plugin {
 
-    /** {@inheritDoc} */
+    /**
+     * Records the lifecycle plugin's initialization callback.
+     *
+     * @param pluginData plugin context, unused by this fixture
+     */
     @Override
     public void onInitialize(PluginData pluginData) {
         PhaseTracker.record("init:lifecycle");
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Records the lifecycle plugin's shutdown callback.
+     */
     @Override
     public void onShutdown() {
         PhaseTracker.record("shutdown:lifecycle");

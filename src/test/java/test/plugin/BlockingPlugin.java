@@ -10,7 +10,11 @@ import java.util.concurrent.TimeUnit;
  */
 public final class BlockingPlugin implements Plugin {
 
-    /** {@inheritDoc} */
+    /**
+     * Signals entry and waits for release for up to ten seconds, preserving interruption.
+     *
+     * @param pluginData plugin context, unused by this fixture
+     */
     @Override
     public void onInitialize(PluginData pluginData) {
         BlockingPluginState.ENTERED.countDown();

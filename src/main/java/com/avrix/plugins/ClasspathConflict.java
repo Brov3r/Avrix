@@ -18,6 +18,9 @@ public record ClasspathConflict(String resourcePath, List<String> pluginIds, Str
     /**
      * Validates and defensively copies the conflict description.
      *
+     * @param resourcePath class resource path shared by the conflicting archives
+     * @param pluginIds provider identifiers in discovery order
+     * @param winnerPluginId identifier of the first provider selected by classpath order
      * @throws NullPointerException     if {@code resourcePath}, {@code pluginIds}, any identifier, or
      *                                  {@code winnerPluginId} is {@code null}
      * @throws IllegalArgumentException if {@code pluginIds} is empty or {@code winnerPluginId} is not listed among

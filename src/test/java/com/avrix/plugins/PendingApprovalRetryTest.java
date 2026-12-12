@@ -15,6 +15,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.URL;
@@ -22,12 +24,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.jar.JarEntry;
-import java.util.jar.JarOutputStream;
 
+import static com.avrix.plugins.PluginManagerRegressionFixtures.replaceStoredResource;
+import static com.avrix.plugins.PluginManagerRegressionFixtures.writeStoredJar;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.groups.Tuple.tuple;
 
@@ -45,19 +50,33 @@ class PendingApprovalRetryTest {
 
     private KnotClassLoader classLoader;
     private ClassLoader originalContextClassLoader;
+    private DefaultPluginManager manager;
 
     @AfterEach
     void tearDown() throws IOException {
-        if (classLoader != null) {
-            classLoader.close();
+        try {
+            if (manager != null) {
+                manager.close();
+            }
+        } finally {
+            try {
+                if (classLoader != null) {
+                    classLoader.close();
+                }
+            } finally {
+                Thread.currentThread().setContextClassLoader(originalContextClassLoader);
+            }
         }
-        Thread.currentThread().setContextClassLoader(originalContextClassLoader);
     }
 
     @Test
     @DisplayName("Should load a pending plugin after flushPending resolves it")
-    void shouldLoadPendingPluginAfterFlush() throws IOException {
-        DefaultPluginManager manager = createManager(gateResolvingAfterFlush());
+    void shouldLoadPendingPluginAfterFlush() throws Exception {
+        List<String> hashes = new ArrayList<>();
+        List<String> calls = new ArrayList<>();
+        DefaultPluginManager manager = createManager(gateResolvingAfterFlush(hashes, calls));
+        String expectedHash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(Files.readAllBytes(tempRoot.resolve("pending-plugin.jar"))));
 
         manager.init();
         manager.loadPlugins();
@@ -65,48 +84,173 @@ class PendingApprovalRetryTest {
         assertThat(manager.getPlugins()).containsKey("pending-plugin");
         assertThat(manager.getLoadResults())
                 .extracting(PluginLoadResult::pluginId, PluginLoadResult::status)
-                .contains(tuple("pending-plugin", PluginLoadStatus.LOADED));
+                .containsExactly(tuple("pending-plugin", PluginLoadStatus.LOADED));
+        assertThat(hashes).containsExactly(expectedHash, expectedHash);
+        assertThat(calls).containsExactly("evaluate", "flush", "evaluate");
     }
 
-    @Test
-    @DisplayName("Should skip a plugin that remains pending after flushPending")
-    void shouldSkipPluginThatRemainsPending() throws IOException {
+    @ParameterizedTest
+    @ValueSource(strings = {"pending", "denied", "flush-failure"})
+    @DisplayName("Should skip unapproved plugins after pending resolution and retain trusted independent plugins")
+    void shouldSkipPluginWithoutResolvedApproval(String outcome) throws IOException {
+        AtomicBoolean flushed = new AtomicBoolean();
+        List<String> calls = new ArrayList<>();
         PluginApprovalGate pendingGate = new PluginApprovalGate() {
-            /** {@inheritDoc} */
+            /**
+             * Keeps the source unapproved while allowing the trusted control archive.
+             *
+             * @param archive discovered fixture archive
+             * @param metadata parsed fixture declarations
+             * @return pending initially, and the selected unapproved status after flushing
+             */
             @Override
             public Status evaluate(PluginArchive archive, Metadata metadata) {
-                return Status.PENDING;
+                if (archive.trusted()) {
+                    return Status.APPROVED;
+                }
+                calls.add("evaluate");
+                return flushed.get() && "denied".equals(outcome) ? Status.DENIED : Status.PENDING;
+            }
+
+            /**
+             * Records pending resolution and optionally simulates a non-fatal approval UI failure.
+             *
+             * @throws IllegalStateException when the failure outcome is selected
+             */
+            @Override
+            public void flushPending() {
+                calls.add("flush");
+                flushed.set(true);
+                if ("flush-failure".equals(outcome)) {
+                    throw new IllegalStateException("Fixture approval failed");
+                }
             }
         };
         DefaultPluginManager manager = createManager(pendingGate);
 
         manager.init();
+        PluginManagerRegressionFixtures.jar(tempRoot.resolve("plugins").resolve("independent.jar"),
+                "independent", "1.0.0", "", Map.of());
         manager.loadPlugins();
 
         assertThat(manager.getPlugins()).doesNotContainKey("pending-plugin");
+        assertThat(manager.isLoaded("independent")).isTrue();
+        assertThat(calls).containsExactly("evaluate", "flush", "evaluate");
         assertThat(manager.getLoadResults())
                 .extracting(PluginLoadResult::pluginId, PluginLoadResult::status)
                 .contains(tuple("pending-plugin", PluginLoadStatus.SKIPPED));
+        assertThat(manager.findLoadResult("pending-plugin")).hasValueSatisfying(result ->
+                assertThat(result.message()).isEqualTo("denied".equals(outcome)
+                        ? "Denied by plugin policy" : "Pending approval"));
+        assertThat(classLoader.getURLs()).containsExactly(
+                tempRoot.resolve("plugins").resolve("independent.jar").toUri().toURL());
     }
 
-    private PluginApprovalGate gateResolvingAfterFlush() {
+    @Test
+    @DisplayName("Should reject changed pending content before retrying approval or attaching its URL")
+    void shouldRejectArchiveChangedDuringPendingApproval() throws IOException {
+        AtomicBoolean flushed = new AtomicBoolean();
+        List<String> hashes = new ArrayList<>();
+        PluginApprovalGate gate = new PluginApprovalGate() {
+            /**
+             * Approves the trusted control archive and resolves the source archive only after flushing.
+             *
+             * @param archive discovered fixture archive
+             * @param metadata parsed fixture declarations
+             * @return the status selected for the fixture's current approval phase
+             */
+            @Override
+            public Status evaluate(PluginArchive archive, Metadata metadata) {
+                return archive.trusted() || flushed.get() ? Status.APPROVED : Status.PENDING;
+            }
+
+            /**
+             * Records every hash-bound approval attempt for the source archive.
+             *
+             * @param archive discovered fixture archive
+             * @param metadata parsed fixture declarations
+             * @param sha256 manager-supplied content fingerprint
+             * @return the current fixture approval status
+             */
+            @Override
+            public Status evaluate(PluginArchive archive, Metadata metadata, String sha256) {
+                if (!archive.trusted()) {
+                    hashes.add(sha256);
+                }
+                return evaluate(archive, metadata);
+            }
+
+            /**
+             * Changes valid archive bytes without changing size or modification time while approval is pending.
+             *
+             * @throws IllegalStateException if the fixture cannot be rewritten
+             */
+            @Override
+            public void flushPending() {
+                try {
+                    replaceStoredResource(tempRoot.resolve("pending-plugin.jar"), "integrity.txt", "REPLACED");
+                } catch (IOException exception) {
+                    throw new IllegalStateException("Cannot replace pending fixture", exception);
+                }
+                flushed.set(true);
+            }
+        };
+        DefaultPluginManager manager = createManager(gate);
+        manager.init();
+        PluginManagerRegressionFixtures.jar(tempRoot.resolve("plugins").resolve("independent.jar"),
+                "independent", "1.0.0", "", Map.of());
+
+        manager.loadPlugins();
+
+        assertThat(flushed).isTrue();
+        assertThat(hashes).singleElement().asString().matches("[0-9a-f]{64}");
+        assertThat(manager.findLoadResult("pending-plugin")).hasValueSatisfying(result -> {
+            assertThat(result.status()).isEqualTo(PluginLoadStatus.SKIPPED);
+            assertThat(result.message()).isEqualTo("Archive changed during approval");
+        });
+        assertThat(manager.isLoaded("pending-plugin")).isFalse();
+        assertThat(manager.isLoaded("independent")).isTrue();
+        assertThat(classLoader.getURLs()).containsExactly(
+                tempRoot.resolve("plugins").resolve("independent.jar").toUri().toURL());
+        assertThat(classLoader.findResource("integrity.txt")).isNull();
+    }
+
+    private PluginApprovalGate gateResolvingAfterFlush(List<String> hashes, List<String> calls) {
         AtomicBoolean flushed = new AtomicBoolean();
         return new PluginApprovalGate() {
-            /** {@inheritDoc} */
+            /**
+             * Resolves the archive only after the pending batch is flushed.
+             *
+             * @param archive discovered fixture archive
+             * @param metadata parsed fixture declarations
+             * @return pending before flushing, approved afterwards
+             */
             @Override
             public Status evaluate(PluginArchive archive, Metadata metadata) {
                 return flushed.get() ? Status.APPROVED : Status.PENDING;
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Records the manager's hash and approval call order.
+             *
+             * @param archive discovered fixture archive
+             * @param metadata parsed fixture declarations
+             * @param sha256 manager-supplied content fingerprint
+             * @return the current fixture approval status
+             */
             @Override
             public Status evaluate(PluginArchive archive, Metadata metadata, String sha256) {
+                hashes.add(sha256);
+                calls.add("evaluate");
                 return evaluate(archive, metadata);
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Resolves this fixture's pending batch without changing its archive.
+             */
             @Override
             public void flushPending() {
+                calls.add("flush");
                 flushed.set(true);
             }
         };
@@ -141,7 +285,7 @@ class PendingApprovalRetryTest {
                 false
         ));
 
-        return new DefaultPluginManager(
+        manager = new DefaultPluginManager(
                 config,
                 classLoader,
                 new TestGameProvider(),
@@ -151,99 +295,147 @@ class PendingApprovalRetryTest {
                 new PluginManifestParser(),
                 gate
         );
+        return manager;
     }
 
     private static void createPluginJar(Path destination) throws IOException {
-        try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(destination))) {
-            JarEntry entry = new JarEntry(Constants.METADATA_NAME);
-            jar.putNextEntry(entry);
-            String yaml = """
+        String yaml = """
                     schema: %d
                     id: pending-plugin
                     name: Pending Plugin
                     version: 1.0.0
                     environment: both
                     """.formatted(Constants.METADATA_SCHEMA);
-            jar.write(yaml.getBytes(StandardCharsets.UTF_8));
-            jar.closeEntry();
-        }
+        writeStoredJar(destination, Map.of(
+                Constants.METADATA_NAME, yaml.getBytes(StandardCharsets.UTF_8),
+                "integrity.txt", "ORIGINAL".getBytes(StandardCharsets.UTF_8)));
     }
 
     /**
      * Minimal game provider used by the pending approval tests.
      */
     private static final class TestGameProvider implements GameProvider {
-        /** {@inheritDoc} */
+        /**
+         * Identifies the core descriptor independently of the pending user plugin.
+         *
+         * @return {@code pending-game}
+         */
         @Override
         public String getId() {
             return "pending-game";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Accepts initialization without starting a game runtime.
+         */
         @Override
         public void init() {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Accepts launch requests without starting a process.
+         *
+         * @param args unused fixture launch arguments
+         */
         @Override
         public void launch(String[] args) {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies arguments for the non-launching fixture.
+         *
+         * @return an empty argument array
+         */
         @Override
         public String[] getLaunchArgs() {
             return new String[0];
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the fixture core's display name.
+         *
+         * @return {@code Pending Game}
+         */
         @Override
         public String getName() {
             return "Pending Game";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the core semantic version used in dependency resolution.
+         *
+         * @return {@code 1.0.0}
+         */
         @Override
         public String getNormalizedVersion() {
             return "1.0.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the unmodified fixture version.
+         *
+         * @return {@code 1.0.0}
+         */
         @Override
         public String getRawVersion() {
             return "1.0.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Describes a launch location without modifying files.
+         *
+         * @return the normalized working directory
+         */
         @Override
         public Path getLaunchDirectory() {
             return Paths.get(".").toAbsolutePath().normalize();
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supports common fixture entrypoints without selecting a concrete side.
+         *
+         * @return the both-sides environment
+         */
         @Override
         public Environment getEnvironment() {
             return Environment.BOTH;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies a placeholder class that is never launched.
+         *
+         * @return the fixture game entrypoint name
+         */
         @Override
         public String getEntrypoint() {
             return "com.dummy.Main";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies author attribution for core metadata.
+         *
+         * @return the fixture author list
+         */
         @Override
         public List<String> getAuthors() {
             return List.of("Test Author");
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the fixture core's license label.
+         *
+         * @return {@code MIT}
+         */
         @Override
         public String getLicense() {
             return "MIT";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Omits contact endpoints from the core descriptor.
+         *
+         * @return an empty contact list
+         */
         @Override
         public List<String> getContacts() {
             return List.of();

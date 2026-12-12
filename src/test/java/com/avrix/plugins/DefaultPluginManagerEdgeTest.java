@@ -15,8 +15,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import test.plugin.BlockingPlugin;
-import test.plugin.BlockingPluginState;
 import test.plugin.ErrorThrowingPlugin;
 import test.plugin.LifecyclePlugin;
 import test.plugin.PhaseTracker;
@@ -32,9 +30,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -43,6 +41,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.groups.Tuple.tuple;
+import static com.avrix.plugins.PluginManagerRegressionFixtures.awaitBlockedOn;
+import static com.avrix.plugins.PluginManagerRegressionFixtures.executor;
 
 /**
  * Edge-case unit tests for {@link DefaultPluginManager} failure handling, lifecycle, and reporting.
@@ -51,6 +51,8 @@ import static org.assertj.core.groups.Tuple.tuple;
 class DefaultPluginManagerEdgeTest {
 
     private static final int SCHEMA = Constants.METADATA_SCHEMA;
+    private static Runnable initializationProbe = () -> {};
+    private final List<DefaultPluginManager> managers = new ArrayList<>();
 
     @TempDir
     Path tempRoot;
@@ -74,12 +76,17 @@ class DefaultPluginManagerEdgeTest {
     @AfterEach
     void tearDown() throws IOException {
         try {
-            if (classLoader != null) {
-                classLoader.close();
-            }
+            managers.forEach(DefaultPluginManager::close);
         } finally {
-            PhaseTracker.reset();
-            Thread.currentThread().setContextClassLoader(originalContextClassLoader);
+            try {
+                if (classLoader != null) {
+                    classLoader.close();
+                }
+            } finally {
+                initializationProbe = () -> {};
+                PhaseTracker.reset();
+                Thread.currentThread().setContextClassLoader(originalContextClassLoader);
+            }
         }
     }
 
@@ -286,8 +293,8 @@ class DefaultPluginManagerEdgeTest {
             createPluginJar(
                     jarPath,
                     "lifecycle-plugin",
-                    LifecyclePlugin.class.getName(),
-                    LifecyclePlugin.class
+                    BlockingEntrypoint.class.getName(),
+                    BlockingEntrypoint.class
             );
 
             Metadata metadata = new Metadata.Builder()
@@ -296,29 +303,48 @@ class DefaultPluginManagerEdgeTest {
                     .name("Lifecycle plugin")
                     .version("1.0.0")
                     .environment(Environment.BOTH)
-                    .entrypoint(LifecyclePlugin.class.getName())
+                    .entrypoint(BlockingEntrypoint.class.getName())
                     .build();
             PluginData container = new PluginData(jarPath.toFile(), null, null, metadata);
 
             int threadCount = 8;
-            CountDownLatch start = new CountDownLatch(1);
-            try (ExecutorService executor = Executors.newFixedThreadPool(threadCount)) {
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            CountDownLatch requested = new CountDownLatch(threadCount - 1);
+            initializationProbe = () -> awaitRelease(entered, release);
+            AtomicReference<Thread> owner = new AtomicReference<>();
+            try (ExecutorService executor = executor(threadCount)) {
                 List<Future<?>> futures = new ArrayList<>(threadCount);
-                for (int i = 0; i < threadCount; i++) {
-                    futures.add(executor.submit(() -> {
-                        start.await();
-                        manager.loadPlugin(container);
-                        return null;
-                    }));
+                List<AtomicReference<Thread>> contenders = new ArrayList<>();
+                Future<?> first = executor.submit(() -> {
+                    owner.set(Thread.currentThread());
+                    manager.loadPlugin(container);
+                });
+                try {
+                    assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+                    for (int i = 1; i < threadCount; i++) {
+                        AtomicReference<Thread> contender = new AtomicReference<>();
+                        contenders.add(contender);
+                        futures.add(executor.submit(() -> {
+                            contender.set(Thread.currentThread());
+                            requested.countDown();
+                            manager.loadPlugin(container);
+                        }));
+                    }
+                    assertThat(requested.await(10, TimeUnit.SECONDS)).isTrue();
+                    for (int i = 0; i < futures.size(); i++) {
+                        awaitBlockedOn(futures.get(i), contenders.get(i).get(), owner.get());
+                    }
+                } finally {
+                    release.countDown();
                 }
-
-                start.countDown();
+                first.get(10, TimeUnit.SECONDS);
                 for (Future<?> future : futures) {
                     future.get(10, TimeUnit.SECONDS);
                 }
             }
 
-            assertThat(PhaseTracker.events()).containsExactly("init:lifecycle");
+            assertThat(PhaseTracker.events()).containsExactly("init:blocking");
             assertThat(manager.getLoadResults())
                     .extracting(PluginLoadResult::pluginId, PluginLoadResult::status)
                     .containsExactly(tuple("lifecycle-plugin", PluginLoadStatus.LOADED));
@@ -334,8 +360,8 @@ class DefaultPluginManagerEdgeTest {
             createPluginJar(
                     jarPath,
                     "blocking-plugin",
-                    BlockingPlugin.class.getName(),
-                    BlockingPlugin.class
+                    BlockingEntrypoint.class.getName(),
+                    BlockingEntrypoint.class
             );
             Metadata metadata = new Metadata.Builder()
                     .schema(SCHEMA)
@@ -343,27 +369,32 @@ class DefaultPluginManagerEdgeTest {
                     .name("Blocking plugin")
                     .version("1.0.0")
                     .environment(Environment.BOTH)
-                    .entrypoint(BlockingPlugin.class.getName())
+                    .entrypoint(BlockingEntrypoint.class.getName())
                     .build();
             PluginData container = new PluginData(jarPath.toFile(), null, null, metadata);
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            initializationProbe = () -> awaitRelease(entered, release);
 
-            try (ExecutorService loader = Executors.newSingleThreadExecutor();
-                 ExecutorService closer = Executors.newSingleThreadExecutor()) {
+            try (ExecutorService loader = executor(1);
+                 ExecutorService closer = executor(1)) {
                 Future<?> loadFuture = loader.submit(() -> {
                     manager.loadPlugin(container);
                     return null;
                 });
 
-                assertThat(BlockingPluginState.ENTERED.await(5, TimeUnit.SECONDS)).isTrue();
-
-                Future<?> closeFuture = closer.submit(manager::close);
-                assertThatCode(() -> closeFuture.get(2, TimeUnit.SECONDS)).doesNotThrowAnyException();
-
-                BlockingPluginState.RELEASE.countDown();
+                try {
+                    assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                    Future<?> closeFuture = closer.submit(manager::close);
+                    assertThatCode(() -> closeFuture.get(2, TimeUnit.SECONDS)).doesNotThrowAnyException();
+                } finally {
+                    release.countDown();
+                }
                 loadFuture.get(5, TimeUnit.SECONDS);
             }
 
             assertThat(manager.getPlugins()).isEmpty();
+            assertThat(PhaseTracker.events()).containsExactly("init:blocking", "shutdown:blocking");
         }
 
         @Test
@@ -486,7 +517,7 @@ class DefaultPluginManagerEdgeTest {
         GameProvider gameProvider = new DummyGameProvider();
         LoaderProvider loaderProvider = new DefaultLoaderProvider();
 
-        return new DefaultPluginManager(
+        DefaultPluginManager manager = new DefaultPluginManager(
                 config,
                 classLoader,
                 gameProvider,
@@ -495,6 +526,45 @@ class DefaultPluginManagerEdgeTest {
                 new PluginScanner(config),
                 new PluginManifestParser()
         );
+        managers.add(manager);
+        return manager;
+    }
+
+    private static void awaitRelease(CountDownLatch entered, CountDownLatch release) {
+        entered.countDown();
+        try {
+            if (!release.await(10, TimeUnit.SECONDS)) {
+                throw new AssertionError("Initialization was not released");
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Initialization interrupted", exception);
+        }
+    }
+
+    /**
+     * Shares per-test lifecycle synchronization with the parent-loaded test.
+     */
+    public static final class BlockingEntrypoint implements Plugin {
+        /**
+         * Records initialization and waits for the current test's release signal.
+         *
+         * @param pluginData descriptor supplied by the manager
+         * @throws AssertionError if the controlling test fails to release initialization
+         */
+        @Override
+        public void onInitialize(PluginData pluginData) {
+            PhaseTracker.record("init:blocking");
+            initializationProbe.run();
+        }
+
+        /**
+         * Records cleanup, including initialization that completed after manager shutdown.
+         */
+        @Override
+        public void onShutdown() {
+            PhaseTracker.record("shutdown:blocking");
+        }
     }
 
     private Metadata createMeta(String id, String version) {
@@ -555,77 +625,127 @@ class DefaultPluginManagerEdgeTest {
      */
     private static final class DummyGameProvider implements GameProvider {
 
-        /** {@inheritDoc} */
+        /**
+         * Identifies the fixture core used by reserved-ID checks.
+         *
+         * @return {@code dummy-game}
+         */
         @Override
         public String getId() {
             return "dummy-game";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Accepts initialization without preparing a game runtime.
+         */
         @Override
         public void init() {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Accepts launch requests without starting a process.
+         *
+         * @param args unused fixture launch arguments
+         */
         @Override
         public void launch(String[] args) {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies arguments for the non-launching fixture.
+         *
+         * @return an empty argument array
+         */
         @Override
         public String[] getLaunchArgs() {
             return new String[0];
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the fixture core's display name.
+         *
+         * @return {@code Dummy Game}
+         */
         @Override
         public String getName() {
             return "Dummy Game";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the semantic version used by fixture dependencies.
+         *
+         * @return {@code 1.0.0}
+         */
         @Override
         public String getNormalizedVersion() {
             return "1.0.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the unmodified fixture version.
+         *
+         * @return {@code 1.0.0}
+         */
         @Override
         public String getRawVersion() {
             return "1.0.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Describes the launch location without accessing game files.
+         *
+         * @return the normalized working directory
+         */
         @Override
         public Path getLaunchDirectory() {
             return Paths.get(".").toAbsolutePath().normalize();
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supports common fixture entrypoints without selecting a side.
+         *
+         * @return the both-sides environment
+         */
         @Override
         public Environment getEnvironment() {
             return Environment.BOTH;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies a placeholder game class that is never launched.
+         *
+         * @return the fixture entrypoint name
+         */
         @Override
         public String getEntrypoint() {
             return "com.dummy.Main";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies author attribution for the core descriptor.
+         *
+         * @return the fixture author list
+         */
         @Override
         public List<String> getAuthors() {
             return List.of("Test Author");
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the fixture core's license.
+         *
+         * @return {@code MIT}
+         */
         @Override
         public String getLicense() {
             return "MIT";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Omits contact endpoints from the fixture descriptor.
+         *
+         * @return an empty contact list
+         */
         @Override
         public List<String> getContacts() {
             return List.of();

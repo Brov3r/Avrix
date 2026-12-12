@@ -13,8 +13,9 @@ import com.avrix.provider.DefaultLoaderProvider;
 import com.avrix.utils.Constants;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.URL;
@@ -23,10 +24,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.jar.JarEntry;
-import java.util.jar.JarOutputStream;
+import java.util.Map;
 
+import static com.avrix.plugins.PluginManagerRegressionFixtures.failingEntrypoint;
+import static com.avrix.plugins.PluginManagerRegressionFixtures.replaceStoredResource;
+import static com.avrix.plugins.PluginManagerRegressionFixtures.writeStoredJar;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -38,23 +42,34 @@ class PluginArchiveRecheckTest {
     @TempDir
     Path tempRoot;
 
-    private final MixinRegistrar mixinRegistrar = mixinName -> {
-    };
+    private final List<String> registeredMixins = new ArrayList<>();
+    private final MixinRegistrar mixinRegistrar = registeredMixins::add;
 
     private KnotClassLoader classLoader;
     private ClassLoader originalContextClassLoader;
+    private DefaultPluginManager manager;
 
     @AfterEach
     void tearDown() throws IOException {
-        if (classLoader != null) {
-            classLoader.close();
+        try {
+            if (manager != null) {
+                manager.close();
+            }
+        } finally {
+            try {
+                if (classLoader != null) {
+                    classLoader.close();
+                }
+            } finally {
+                Thread.currentThread().setContextClassLoader(originalContextClassLoader);
+            }
         }
-        Thread.currentThread().setContextClassLoader(originalContextClassLoader);
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     @DisplayName("Should skip a plugin whose archive changed after approval")
-    void shouldSkipArchiveChangedAfterApproval() throws IOException {
+    void shouldSkipArchiveChangedAfterApproval(boolean preserveAttributes) throws IOException {
         originalContextClassLoader = Thread.currentThread().getContextClassLoader();
         classLoader = new KnotClassLoader(new URL[0], ClassLoader.getSystemClassLoader());
         Thread.currentThread().setContextClassLoader(classLoader);
@@ -79,22 +94,40 @@ class PluginArchiveRecheckTest {
                 "recheck-mod",
                 "Recheck Mod",
                 PluginArchive.SOURCE_MOD,
-                java.util.Map.of(),
+                Map.of(),
                 false
         ));
 
         PluginApprovalGate mutatingGate = new PluginApprovalGate() {
-            /** {@inheritDoc} */
+            /**
+             * Approves the fixture when no precomputed hash is supplied.
+             *
+             * @param archive discovered fixture archive
+             * @param metadata parsed fixture declarations
+             * @return the approved status
+             */
             @Override
             public Status evaluate(PluginArchive archive, Metadata metadata) {
                 return Status.APPROVED;
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Changes archive bytes after the manager computes the approved hash.
+             *
+             * @param archive discovered fixture archive
+             * @param metadata parsed fixture declarations
+             * @param sha256 fingerprint computed before the fixture mutation
+             * @return the approved status for the original content
+             * @throws IllegalStateException if the fixture cannot be changed
+             */
             @Override
             public Status evaluate(PluginArchive archive, Metadata metadata, String sha256) {
                 try {
-                    Files.writeString(archive.file().toPath(), "changed", StandardOpenOption.APPEND);
+                    if (preserveAttributes) {
+                        replaceStoredResource(archive.file().toPath(), "integrity.txt", "REPLACED");
+                    } else {
+                        Files.writeString(archive.file().toPath(), "changed", StandardOpenOption.APPEND);
+                    }
                 } catch (IOException e) {
                     throw new IllegalStateException("Cannot modify test archive", e);
                 }
@@ -102,7 +135,7 @@ class PluginArchiveRecheckTest {
             }
         };
 
-        DefaultPluginManager manager = new DefaultPluginManager(
+        manager = new DefaultPluginManager(
                 config,
                 classLoader,
                 new TestGameProvider(),
@@ -117,99 +150,158 @@ class PluginArchiveRecheckTest {
         manager.loadPlugins();
 
         assertThat(manager.getPlugins()).doesNotContainKey("recheck-plugin");
+        assertThat(manager.findLoadResult("recheck-plugin")).hasValueSatisfying(result -> {
+            assertThat(result.status()).isEqualTo(PluginLoadStatus.FAILED);
+            assertThat(result.message()).contains("changed between approval and load");
+        });
+        assertThat(classLoader.getURLs()).isEmpty();
+        assertThat(classLoader.findResource("integrity.txt")).isNull();
+        assertThat(classLoader.findResource("regression/Failure.class")).isNull();
+        assertThat(classLoader.isClassLoaded("regression.Failure")).isFalse();
+        assertThat(registeredMixins).isEmpty();
     }
 
     private static void createPluginJar(Path destination) throws IOException {
-        try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(destination))) {
-            JarEntry entry = new JarEntry(Constants.METADATA_NAME);
-            jar.putNextEntry(entry);
-            String yaml = """
+        String yaml = """
                     schema: %d
                     id: recheck-plugin
                     name: Recheck Plugin
                     version: 1.0.0
                     environment: both
+                    entrypoint: regression.Failure
+                    mixins: [regression.Mixin]
                     """.formatted(Constants.METADATA_SCHEMA);
-            jar.write(yaml.getBytes(StandardCharsets.UTF_8));
-            jar.closeEntry();
-        }
+        writeStoredJar(destination, Map.of(
+                Constants.METADATA_NAME, yaml.getBytes(StandardCharsets.UTF_8),
+                "integrity.txt", "ORIGINAL".getBytes(StandardCharsets.UTF_8),
+                "regression/Failure.class", failingEntrypoint()));
     }
 
     /**
      * Minimal game provider used by the integrity test.
      */
     private static final class TestGameProvider implements GameProvider {
-        /** {@inheritDoc} */
+        /**
+         * Identifies the core independently of the archive under integrity checking.
+         *
+         * @return {@code recheck-game}
+         */
         @Override
         public String getId() {
             return "recheck-game";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Accepts initialization without preparing a game runtime.
+         */
         @Override
         public void init() {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Accepts launch requests without starting a game process.
+         *
+         * @param args unused fixture launch arguments
+         */
         @Override
         public void launch(String[] args) {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies arguments for the non-launching fixture.
+         *
+         * @return an empty argument array
+         */
         @Override
         public String[] getLaunchArgs() {
             return new String[0];
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the fixture core's display name.
+         *
+         * @return {@code Recheck Game}
+         */
         @Override
         public String getName() {
             return "Recheck Game";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the semantic version used for core dependency resolution.
+         *
+         * @return {@code 1.0.0}
+         */
         @Override
         public String getNormalizedVersion() {
             return "1.0.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the unmodified fixture version.
+         *
+         * @return {@code 1.0.0}
+         */
         @Override
         public String getRawVersion() {
             return "1.0.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Describes a launch location without changing files.
+         *
+         * @return the normalized working directory
+         */
         @Override
         public Path getLaunchDirectory() {
             return Paths.get(".").toAbsolutePath().normalize();
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supports common fixture entrypoints without selecting a concrete side.
+         *
+         * @return the both-sides environment
+         */
         @Override
         public Environment getEnvironment() {
             return Environment.BOTH;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies a placeholder game class that is never launched.
+         *
+         * @return the fixture game entrypoint name
+         */
         @Override
         public String getEntrypoint() {
             return "com.dummy.Main";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies author attribution for the core descriptor.
+         *
+         * @return the fixture author list
+         */
         @Override
         public List<String> getAuthors() {
             return List.of("Test Author");
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the fixture core's license label.
+         *
+         * @return {@code MIT}
+         */
         @Override
         public String getLicense() {
             return "MIT";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Omits contact endpoints from fixture metadata.
+         *
+         * @return an empty contact list
+         */
         @Override
         public List<String> getContacts() {
             return List.of();

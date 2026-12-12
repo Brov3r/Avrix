@@ -50,28 +50,45 @@ class PluginManagerUserPluginsTest {
         );
         PluginManager manager = new PluginManager() {
 
-            /** {@inheritDoc} */
+            /**
+             * Leaves the fixed fixture registry unchanged.
+             */
             @Override
             public void init() {
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Keeps discovery disabled for the deleted-archive filtering fixture.
+             */
             @Override
             public void loadPlugins() {
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Ignores lifecycle requests while testing the default registry filter.
+             *
+             * @param container unused fixture container
+             */
             @Override
             public void loadPlugin(PluginData container) {
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Returns the descriptors captured before applying the default user-plugin filter.
+             *
+             * @return the immutable fixture registry
+             */
             @Override
             public Map<String, PluginData> getPlugins() {
                 return plugins;
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Preserves candidate order without running dependency resolution.
+             *
+             * @param candidates fixture descriptors supplied by the caller
+             * @return the supplied candidate list
+             */
             @Override
             public List<Metadata> resolvePluginLoadOrder(List<Metadata> candidates) {
                 return candidates;

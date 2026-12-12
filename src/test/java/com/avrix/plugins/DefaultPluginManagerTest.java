@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.jar.JarEntry;
@@ -57,6 +58,7 @@ class DefaultPluginManagerTest {
     private LoaderProvider loaderProvider;
     private ClassLoader originalContextClassLoader;
     private static final int SCHEMA = Constants.METADATA_SCHEMA;
+    private final List<DefaultPluginManager> managers = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -74,11 +76,17 @@ class DefaultPluginManagerTest {
     @AfterEach
     void tearDown() throws IOException {
         try {
-            if (classLoader != null) {
-                classLoader.close();
-            }
+            managers.forEach(DefaultPluginManager::close);
         } finally {
-            Thread.currentThread().setContextClassLoader(originalContextClassLoader);
+            try {
+                if (classLoader != null) {
+                    classLoader.close();
+                }
+            } finally {
+                ValidStubPlugin.initializedData = null;
+                PhaseTracker.reset();
+                Thread.currentThread().setContextClassLoader(originalContextClassLoader);
+            }
         }
     }
 
@@ -96,7 +104,7 @@ class DefaultPluginManagerTest {
     }
 
     private DefaultPluginManager createManager(LoaderConfig config, GameProvider provider) {
-        return new DefaultPluginManager(
+        DefaultPluginManager created = new DefaultPluginManager(
                 config,
                 classLoader,
                 provider,
@@ -105,6 +113,8 @@ class DefaultPluginManagerTest {
                 new PluginScanner(config),
                 new PluginManifestParser()
         );
+        managers.add(created);
+        return created;
     }
 
     private Metadata createMeta(String id, String version) {
@@ -751,8 +761,10 @@ class DefaultPluginManagerTest {
             try (var jos = new JarOutputStream(Files.newOutputStream(jarPath))) {
                 if (classToInclude != null) {
                     String classPath = classToInclude.getName().replace('.', '/') + ".class";
-                    var classBytes = classToInclude.getClassLoader().getResourceAsStream(classPath);
-                    if (classBytes != null) {
+                    try (var classBytes = classToInclude.getClassLoader().getResourceAsStream(classPath)) {
+                        if (classBytes == null) {
+                            throw new IllegalStateException("Class resource not found: " + classPath);
+                        }
                         jos.putNextEntry(new JarEntry(classPath));
                         jos.write(classBytes.readAllBytes());
                         jos.closeEntry();
@@ -785,7 +797,7 @@ class DefaultPluginManagerTest {
             manager.init();
             manager.loadPlugins();
 
-            // Only core plugins (game & loader) should be present
+            // Empty discovery must preserve every built-in runtime component.
             assertThat(manager.getPlugins())
                     .containsKeys("dummy-game", Constants.LOADER_ID)
                     .hasSize(2);
@@ -796,7 +808,11 @@ class DefaultPluginManagerTest {
         void shouldFilterPluginsByEnvironment() throws Exception {
             // Setup a game provider running specifically in CLIENT environment
             GameProvider clientProvider = new DummyGameProvider() {
-                /** {@inheritDoc} */
+                /**
+                 * Selects the client environment for discovery filtering.
+                 *
+                 * @return the client runtime side
+                 */
                 @Override
                 public Environment getEnvironment() {
                     return Environment.CLIENT;
@@ -832,32 +848,6 @@ class DefaultPluginManagerTest {
                 // Cleanup created files in plugins folder
                 Files.deleteIfExists(pluginsPath.resolve("server-mod.jar"));
                 Files.deleteIfExists(pluginsPath.resolve("client-mod.jar"));
-            }
-        }
-
-        @Test
-        @DisplayName("Should skip corrupt JAR archives and continue loading valid plugins")
-        void shouldSkipCorruptedJarsAndContinue() throws Exception {
-            manager.init();
-            Path pluginsPath = pluginsDirectory;
-            Files.createDirectories(pluginsPath);
-
-            // Corrupt file with plugin extension
-            Path corruptJar = pluginsPath.resolve("corrupt-plugin.jar");
-            Files.writeString(corruptJar, "CORRUPTED_NON_ZIP_DATA");
-
-            // Valid plugin
-            var validMeta = createMeta("valid-survivor", "1.0.0");
-            Path validJar = pluginsPath.resolve("valid-survivor.jar");
-            createPluginJarOnDisk(validJar, validMeta);
-
-            try {
-                manager.loadPlugins();
-
-                assertThat(manager.getPlugins()).containsKey("valid-survivor");
-            } finally {
-                Files.deleteIfExists(corruptJar);
-                Files.deleteIfExists(validJar);
             }
         }
 
@@ -968,6 +958,7 @@ class DefaultPluginManagerTest {
                     new PluginScanner(config),
                     new PluginManifestParser()
             );
+            managers.add(twoPhaseManager);
             twoPhaseManager.init();
 
             Path pluginsPath = pluginsDirectory;
@@ -1044,6 +1035,7 @@ class DefaultPluginManagerTest {
                 new PluginManifestParser(),
                 PluginApprovalGate.allowAll()
         );
+        managers.add(priorityManager);
         priorityManager.init();
         priorityManager.loadPlugins();
 
@@ -1099,6 +1091,7 @@ class DefaultPluginManagerTest {
                 new PluginManifestParser(),
                 approvalService
         );
+        managers.add(approvalManager);
         approvalManager.init();
         approvalManager.loadPlugins();
 
@@ -1155,6 +1148,7 @@ class DefaultPluginManagerTest {
                 new PluginManifestParser(),
                 approvalService
         );
+        managers.add(approvalManager);
 
         approvalManager.init();
         approvalManager.loadPlugins();
@@ -1299,77 +1293,127 @@ class DefaultPluginManagerTest {
      * Stub {@link GameProvider} for plugin manager unit tests.
      */
     private static class DummyGameProvider implements GameProvider {
-        /** {@inheritDoc} */
+        /**
+         * Returns the core identifier used by lifecycle and discovery fixtures.
+         *
+         * @return {@code dummy-game}
+         */
         @Override
         public String getId() {
             return "dummy-game";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Accepts fixture initialization without accessing a game installation.
+         */
         @Override
         public void init() {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Accepts launch requests without starting a game process.
+         *
+         * @param args unused fixture launch arguments
+         */
         @Override
         public void launch(String[] args) {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns launch arguments for the non-launching fixture.
+         *
+         * @return an empty argument array
+         */
         @Override
         public String[] getLaunchArgs() {
             return new String[0];
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture core's display name.
+         *
+         * @return {@code Dummy Game}
+         */
         @Override
         public String getName() {
             return "Dummy Game";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture's semantic version for dependency resolution.
+         *
+         * @return {@code 1.0.0}
+         */
         @Override
         public String getNormalizedVersion() {
             return "1.0.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the unmodified fixture version string.
+         *
+         * @return {@code 1.0.0}
+         */
         @Override
         public String getRawVersion() {
             return "1.0.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Describes a launch directory without creating or changing files.
+         *
+         * @return the normalized working directory
+         */
         @Override
         public Path getLaunchDirectory() {
             return Paths.get(".").toAbsolutePath().normalize();
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supports common entrypoints without selecting a concrete side.
+         *
+         * @return the both-sides environment
+         */
         @Override
         public Environment getEnvironment() {
             return Environment.BOTH;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns a placeholder game main class that is never launched.
+         *
+         * @return the fixture game entrypoint name
+         */
         @Override
         public String getEntrypoint() {
             return "com.dummy.Main";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies author attribution for core metadata.
+         *
+         * @return the fixture author list
+         */
         @Override
         public List<String> getAuthors() {
             return List.of("Test Author");
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the fixture core's license label.
+         *
+         * @return {@code MIT}
+         */
         @Override
         public String getLicense() {
             return "MIT";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Omits contact endpoints from fixture metadata.
+         *
+         * @return an empty contact list
+         */
         @Override
         public List<String> getContacts() {
             return List.of();
@@ -1385,7 +1429,11 @@ class DefaultPluginManagerTest {
          */
         public static PluginData initializedData;
 
-        /** {@inheritDoc} */
+        /**
+         * Captures the descriptor supplied by the manager.
+         *
+         * @param pluginData initialized plugin descriptor
+         */
         @Override
         public void onInitialize(PluginData pluginData) {
             initializedData = pluginData;

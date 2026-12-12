@@ -91,6 +91,8 @@ class DefaultPluginManagerDataDirectoryTest {
         Path expected = pluginsDirectory.resolve("alpha").toAbsolutePath().normalize();
 
         assertThat(loaded).isNotNull();
+        assertThat(loaded.getPluginInstance()).isEmpty();
+        assertThat(loaded.instances()).isEmpty();
         assertThat(expected).doesNotExist();
         assertThat(loaded.getDataDirectory()).contains(expected);
         assertThat(expected).isDirectory();
@@ -99,33 +101,9 @@ class DefaultPluginManagerDataDirectoryTest {
     }
 
     @Test
-    @DisplayName("Should create plugins/{id} for a library-only plugin")
-    void shouldCreateDirectoryForLibraryOnlyPlugin() {
-        Metadata library = new Metadata.Builder()
-                .schema(Constants.METADATA_SCHEMA)
-                .id("library-only")
-                .name("Library only")
-                .version("1.0.0")
-                .environment(Environment.BOTH)
-                .build();
-        createPluginJar(pluginsDirectory.resolve("library.jar"), library);
-
-        manager.loadPlugins();
-
-        PluginData loaded = manager.getPlugins().get("library-only");
-        Path expected = pluginsDirectory.resolve("library-only").toAbsolutePath().normalize();
-
-        assertThat(loaded).isNotNull();
-        assertThat(loaded.getPluginInstance()).isEmpty();
-        assertThat(loaded.instances()).isEmpty();
-        assertThat(expected).doesNotExist();
-        assertThat(loaded.getDataDirectory()).contains(expected);
-        assertThat(expected).isDirectory();
-    }
-
-    @Test
     @DisplayName("Should expose distinct data directories for different plugins")
-    void shouldUseDistinctDirectories() {        createPluginJar(pluginsDirectory.resolve("alpha.jar"), metadata("alpha", "1.0.0"));
+    void shouldUseDistinctDirectories() {
+        createPluginJar(pluginsDirectory.resolve("alpha.jar"), metadata("alpha", "1.0.0"));
         createPluginJar(pluginsDirectory.resolve("beta.jar"), metadata("beta", "1.0.0"));
 
         manager.loadPlugins();
@@ -215,7 +193,11 @@ class DefaultPluginManagerDataDirectoryTest {
      */
     public static final class FirstEntrypoint implements Plugin {
 
-        /** {@inheritDoc} */
+        /**
+         * Captures the descriptor received by the first handler for storage comparisons.
+         *
+         * @param pluginData descriptor assigned by the manager
+         */
         @Override
         public void onInitialize(PluginData pluginData) {
             CAPTURED.add(pluginData);
@@ -227,7 +209,11 @@ class DefaultPluginManagerDataDirectoryTest {
      */
     public static final class SecondEntrypoint implements Plugin {
 
-        /** {@inheritDoc} */
+        /**
+         * Captures the descriptor received by the second handler for storage comparisons.
+         *
+         * @param pluginData descriptor assigned by the manager
+         */
         @Override
         public void onInitialize(PluginData pluginData) {
             CAPTURED.add(pluginData);

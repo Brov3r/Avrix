@@ -8,7 +8,12 @@ import com.avrix.plugins.PluginData;
  */
 public class ErrorThrowingPlugin implements Plugin {
 
-    /** {@inheritDoc} */
+    /**
+     * Fails initialization with an intentional assertion error.
+     *
+     * @param pluginData plugin context, unused by this fixture
+     * @throws AssertionError always to simulate initialization failure
+     */
     @Override
     public void onInitialize(PluginData pluginData) {
         throw new AssertionError("Intentional test failure");

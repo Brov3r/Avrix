@@ -290,7 +290,12 @@ class PluginManagerSideLifecycleTest {
         List<String> validated = new ArrayList<>();
         List<String> added = new ArrayList<>();
         MixinRegistrar registrar = new MixinRegistrar() {
-            /** {@inheritDoc} */
+            /**
+             * Records common/client registrations and rejects wrong-side configurations.
+             *
+             * @param mixinClass configuration requested by the client manager
+             * @throws IllegalStateException if a server configuration is submitted
+             */
             @Override
             public void addMixin(String mixinClass) {
                 if (mixinClass.contains("Server")) {
@@ -300,7 +305,12 @@ class PluginManagerSideLifecycleTest {
                 PhaseTracker.record("mixin:" + mixinClass);
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Records common/client preflight and rejects wrong-side configurations.
+             *
+             * @param mixinClasses configurations submitted by the client manager
+             * @throws IllegalStateException if a server configuration is submitted
+             */
             @Override
             public void validateMixins(Collection<String> mixinClasses) {
                 if (mixinClasses.stream().anyMatch(name -> name.contains("Server"))) {
@@ -427,7 +437,12 @@ class PluginManagerSideLifecycleTest {
         List<String> validated = new ArrayList<>();
         List<String> added = new ArrayList<>();
         MixinRegistrar registrar = new MixinRegistrar() {
-            /** {@inheritDoc} */
+            /**
+             * Records common/server registrations and rejects wrong-side configurations.
+             *
+             * @param mixinClass configuration requested by the server manager
+             * @throws IllegalStateException if a client configuration is submitted
+             */
             @Override
             public void addMixin(String mixinClass) {
                 if (mixinClass.contains("Client")) {
@@ -437,7 +452,12 @@ class PluginManagerSideLifecycleTest {
                 PhaseTracker.record("mixin:" + mixinClass);
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Records common/server preflight and rejects wrong-side configurations.
+             *
+             * @param mixinClasses configurations submitted by the server manager
+             * @throws IllegalStateException if a client configuration is submitted
+             */
             @Override
             public void validateMixins(Collection<String> mixinClasses) {
                 if (mixinClasses.stream().anyMatch(name -> name.contains("Client"))) {
@@ -525,7 +545,12 @@ class PluginManagerSideLifecycleTest {
         List<String> validated = new ArrayList<>();
         List<String> added = new ArrayList<>();
         MixinRegistrar registrar = new MixinRegistrar() {
-            /** {@inheritDoc} */
+            /**
+             * Records the client matrix's configurations and rejects wrong-side registration.
+             *
+             * @param mixinClass configuration requested by the client manager
+             * @throws IllegalStateException if a server configuration is submitted
+             */
             @Override
             public void addMixin(String mixinClass) {
                 if (mixinClass.contains("Server")) {
@@ -535,7 +560,12 @@ class PluginManagerSideLifecycleTest {
                 PhaseTracker.record("mixin:" + mixinClass);
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Records the client matrix's preflight and rejects wrong-side validation.
+             *
+             * @param mixinClasses configurations submitted by the client manager
+             * @throws IllegalStateException if a server configuration is submitted
+             */
             @Override
             public void validateMixins(Collection<String> mixinClasses) {
                 if (mixinClasses.stream().anyMatch(name -> name.contains("Server"))) {
@@ -754,14 +784,20 @@ class PluginManagerSideLifecycleTest {
          */
         protected abstract String phase();
 
-        /** {@inheritDoc} */
+        /**
+         * Records initialization with the owning plugin's canonical identifier and this handler's phase.
+         *
+         * @param pluginData descriptor supplied by the manager
+         */
         @Override
         public void onInitialize(PluginData pluginData) {
             pluginId = pluginData.id();
             PhaseTracker.record("init:" + pluginId + ":" + phase());
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Records cleanup for the same owner and phase used during initialization.
+         */
         @Override
         public void onShutdown() {
             PhaseTracker.record("shutdown:" + pluginId + ":" + phase());
@@ -770,7 +806,11 @@ class PluginManagerSideLifecycleTest {
 
     /** Records a main handler. */
     public static final class MainHandler extends RecordingPlugin {
-        /** {@inheritDoc} */
+        /**
+         * Identifies the first common handler in lifecycle events.
+         *
+         * @return the main-phase label
+         */
         @Override
         protected String phase() {
             return "main";
@@ -779,7 +819,11 @@ class PluginManagerSideLifecycleTest {
 
     /** Records a second main handler. */
     public static final class SecondMainHandler extends RecordingPlugin {
-        /** {@inheritDoc} */
+        /**
+         * Identifies the second common handler in lifecycle events.
+         *
+         * @return the second-main-phase label
+         */
         @Override
         protected String phase() {
             return "main-second";
@@ -788,7 +832,11 @@ class PluginManagerSideLifecycleTest {
 
     /** Records a client handler. */
     public static final class ClientHandler extends RecordingPlugin {
-        /** {@inheritDoc} */
+        /**
+         * Identifies the first client handler in lifecycle events.
+         *
+         * @return the client-phase label
+         */
         @Override
         protected String phase() {
             return "client";
@@ -797,7 +845,11 @@ class PluginManagerSideLifecycleTest {
 
     /** Records a second client handler. */
     public static final class SecondClientHandler extends RecordingPlugin {
-        /** {@inheritDoc} */
+        /**
+         * Identifies the second client handler in lifecycle events.
+         *
+         * @return the second-client-phase label
+         */
         @Override
         protected String phase() {
             return "client-second";
@@ -806,7 +858,11 @@ class PluginManagerSideLifecycleTest {
 
     /** Records a server handler. */
     public static final class ServerHandler extends RecordingPlugin {
-        /** {@inheritDoc} */
+        /**
+         * Identifies the first server handler in lifecycle events.
+         *
+         * @return the server-phase label
+         */
         @Override
         protected String phase() {
             return "server";
@@ -815,7 +871,11 @@ class PluginManagerSideLifecycleTest {
 
     /** Records a second server handler. */
     public static final class SecondServerHandler extends RecordingPlugin {
-        /** {@inheritDoc} */
+        /**
+         * Identifies the second server handler in lifecycle events.
+         *
+         * @return the second-server-phase label
+         */
         @Override
         protected String phase() {
             return "server-second";
@@ -824,13 +884,22 @@ class PluginManagerSideLifecycleTest {
 
     /** Fails after recording a main handler initialization. */
     public static final class FailingMainHandler extends RecordingPlugin {
-        /** {@inheritDoc} */
+        /**
+         * Identifies the handler that fails after acquiring its lifecycle context.
+         *
+         * @return the failing-main-phase label
+         */
         @Override
         protected String phase() {
             return "failing-main";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Records partial initialization before simulating a recoverable plugin failure.
+         *
+         * @param pluginData descriptor supplied by the manager
+         * @throws IllegalStateException after the initialization event is recorded
+         */
         @Override
         public void onInitialize(PluginData pluginData) {
             super.onInitialize(pluginData);
@@ -852,7 +921,11 @@ class PluginManagerSideLifecycleTest {
             throw new AssertionError("Wrong-side server handler was loaded");
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Identifies a server handler that must remain uninitialized on client runs.
+         *
+         * @return the wrong-server-phase label
+         */
         @Override
         protected String phase() {
             return "wrong-server";
@@ -873,7 +946,11 @@ class PluginManagerSideLifecycleTest {
             throw new AssertionError("Wrong-side client handler was loaded");
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Identifies a client handler that must remain uninitialized on server runs.
+         *
+         * @return the wrong-client-phase label
+         */
         @Override
         protected String phase() {
             return "wrong-client";

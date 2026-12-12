@@ -8,13 +8,21 @@ import com.avrix.plugins.PluginData;
  */
 public class ShutdownFailingPlugin implements Plugin {
 
-    /** {@inheritDoc} */
+    /**
+     * Records initialization of the shutdown-failure fixture.
+     *
+     * @param pluginData plugin context, unused by this fixture
+     */
     @Override
     public void onInitialize(PluginData pluginData) {
         PhaseTracker.record("init:shutdown-failing");
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Records shutdown before simulating a cleanup failure.
+     *
+     * @throws IllegalStateException always after recording shutdown
+     */
     @Override
     public void onShutdown() {
         PhaseTracker.record("shutdown:shutdown-failing");

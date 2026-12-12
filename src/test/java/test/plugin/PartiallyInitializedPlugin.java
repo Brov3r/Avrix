@@ -12,14 +12,21 @@ public class PartiallyInitializedPlugin implements Plugin {
     public PartiallyInitializedPlugin() {
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Records initialization before simulating a partial initialization failure.
+     *
+     * @param data plugin context, unused by this fixture
+     * @throws IllegalStateException always after recording initialization
+     */
     @Override
     public void onInitialize(PluginData data) {
         PhaseTracker.record("init:partial");
         throw new IllegalStateException("Partial initialization");
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Records cleanup of the partially initialized plugin.
+     */
     @Override
     public void onShutdown() {
         PhaseTracker.record("shutdown:partial");

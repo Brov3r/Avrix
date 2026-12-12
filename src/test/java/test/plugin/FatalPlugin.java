@@ -12,7 +12,12 @@ public class FatalPlugin implements Plugin {
     public FatalPlugin() {
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Fails initialization with a simulated fatal JVM error.
+     *
+     * @param data plugin context, unused by this fixture
+     * @throws InternalError always to simulate fatal initialization failure
+     */
     @Override
     public void onInitialize(PluginData data) {
         throw new InternalError("Simulated fatal plugin failure");

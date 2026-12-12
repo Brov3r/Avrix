@@ -299,34 +299,55 @@ class PluginManagerLookupTest {
             this.results = List.copyOf(results);
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Leaves the fixed fixture registry unchanged.
+         */
         @Override
         public void init() {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Leaves discovery disabled for this fixed-state fixture.
+         */
         @Override
         public void loadPlugins() {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Ignores load requests so default lookups can be tested independently of lifecycle code.
+         *
+         * @param container unused fixture container
+         */
         @Override
         public void loadPlugin(PluginData container) {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Exposes the immutable registry captured by the fixture.
+         *
+         * @return the configured loaded descriptors
+         */
         @Override
         public Map<String, PluginData> getPlugins() {
             return plugins;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Exposes the fixture's recorded outcomes in their original order.
+         *
+         * @return the immutable configured load report
+         */
         @Override
         public List<PluginLoadResult> getLoadResults() {
             return results;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Preserves fixture candidate order without resolving dependencies.
+         *
+         * @param candidates descriptors supplied by the test
+         * @return the supplied candidate list
+         */
         @Override
         public List<Metadata> resolvePluginLoadOrder(List<Metadata> candidates) {
             return candidates;
