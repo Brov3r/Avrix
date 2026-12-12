@@ -44,6 +44,11 @@ public final class ApprovalDetailPanel extends JComponent {
     private final ApprovalMessages messages;
 
     /**
+     * Whether mixin inspection is still pending.
+     */
+    private final boolean loading;
+
+    /**
      * Laid-out detail elements.
      */
     private List<ApprovalDetailElement> elements = List.of();
@@ -65,9 +70,19 @@ public final class ApprovalDetailPanel extends JComponent {
             MixinTargetInspector.Result inspection,
             ApprovalMessages messages
     ) {
+        this(entry, inspection, messages, false);
+    }
+
+    ApprovalDetailPanel(
+            ZomboidApprovalEntry entry,
+            MixinTargetInspector.Result inspection,
+            ApprovalMessages messages,
+            boolean loading
+    ) {
         this.entry = entry;
         this.inspection = inspection;
         this.messages = messages;
+        this.loading = loading;
         setOpaque(true);
         setBackground(ZomboidApprovalTheme.DETAIL_BG);
         setFont(ZomboidApprovalTheme.SMALL_FONT);
@@ -226,17 +241,27 @@ public final class ApprovalDetailPanel extends JComponent {
             ));
         }
 
+        boolean targetsUnknown = loading || inspection.targetClasses().isEmpty() && !inspection.issues().isEmpty();
+        String targetHeading = targetsUnknown
+                ? ApprovalInspectionText.get(messages, "detail.section.targets.pending")
+                : messages.format(ApprovalMessage.DETAIL_SECTION_TARGETS, inspection.targetClasses().size());
         result.add(new ApprovalSectionElement(
-                messages.format(
-                        ApprovalMessage.DETAIL_SECTION_TARGETS,
-                        inspection.targetClasses().size()
-                ),
+                targetHeading,
                 ApprovalDetailGlyph.TARGET,
                 ZomboidApprovalTheme.SECONDARY
         ));
-        if (inspection.targetClasses().isEmpty()) {
+        if (loading) {
             result.add(new ApprovalTextElement(
-                    List.of(messages.get(ApprovalMessage.DETAIL_TARGETS_EMPTY)),
+                    List.of(messages.get(ApprovalMessage.DETAIL_INSPECTION_LOADING)),
+                    ZomboidApprovalTheme.SMALL_FONT,
+                    ZomboidApprovalTheme.MUTED,
+                    0
+            ));
+        } else if (inspection.targetClasses().isEmpty()) {
+            result.add(new ApprovalTextElement(
+                    List.of(inspection.issues().isEmpty()
+                            ? messages.get(ApprovalMessage.DETAIL_TARGETS_EMPTY)
+                            : ApprovalInspectionText.get(messages, "detail.targets.unavailable")),
                     ZomboidApprovalTheme.SMALL_FONT,
                     ZomboidApprovalTheme.MUTED,
                     0
@@ -259,7 +284,8 @@ public final class ApprovalDetailPanel extends JComponent {
             ));
             result.add(new ApprovalTextElement(
                     ApprovalFormatting.wrapLines(
-                            String.join(" • ", inspection.issues()),
+                            String.join(" • ", inspection.issues().stream()
+                                    .map(issue -> ApprovalInspectionText.note(issue, messages)).toList()),
                             getFontMetrics(ZomboidApprovalTheme.SMALL_FONT),
                             contentWidth
                     ),

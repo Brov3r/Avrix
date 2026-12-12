@@ -7,6 +7,7 @@ import com.avrix.provider.zomboid.approval.MixinTargetInspector;
 import com.avrix.utils.FatalErrors;
 
 import javax.swing.JTable;
+import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.event.ChangeEvent;
@@ -14,6 +15,7 @@ import javax.swing.table.TableColumn;
 import javax.swing.table.TableColumnModel;
 import java.awt.Cursor;
 import java.awt.Dimension;
+import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
@@ -61,7 +63,7 @@ public final class ApprovalTable extends JTable {
     /**
      * Viewport position captured before a selection change.
      */
-    private java.awt.Point viewPositionBeforeSelection;
+    private Point viewPositionBeforeSelection;
 
     /**
      * Creates a table for the given model.
@@ -87,10 +89,10 @@ public final class ApprovalTable extends JTable {
                 if (SwingUtilities.isLeftMouseButton(event) && event.getClickCount() == 1
                         && model != null && row >= 0 && column == ApprovalColumns.MOD
                         && !model.isDetailRow(row)) {
-                    javax.swing.JViewport viewport = getParent() instanceof javax.swing.JViewport candidate
+                    JViewport viewport = getParent() instanceof JViewport candidate
                             ? candidate
                             : null;
-                    java.awt.Point viewPosition = viewPositionBeforeSelection != null
+                    Point viewPosition = viewPositionBeforeSelection != null
                             ? viewPositionBeforeSelection
                             : (viewport == null ? null : viewport.getViewPosition());
                     model.toggleExpanded(row);
@@ -167,7 +169,7 @@ public final class ApprovalTable extends JTable {
      * @return row index, or {@code -1} when the point is outside the rows
      */
     @Override
-    public int rowAtPoint(java.awt.Point point) {
+    public int rowAtPoint(Point point) {
         if (approvalModel() == null) {
             return super.rowAtPoint(point);
         }
@@ -265,7 +267,7 @@ public final class ApprovalTable extends JTable {
      */
     @Override
     public void changeSelection(int rowIndex, int columnIndex, boolean toggle, boolean extend) {
-        if (getParent() instanceof javax.swing.JViewport viewport) {
+        if (getParent() instanceof JViewport viewport) {
             viewPositionBeforeSelection = viewport.getViewPosition();
         }
         super.changeSelection(rowIndex, columnIndex, toggle, extend);
@@ -355,12 +357,13 @@ public final class ApprovalTable extends JTable {
         return detailPanels.computeIfAbsent(entryIndex, ignored -> {
             ApprovalTableModel model = approvalModel();
             ZomboidApprovalEntry entry = model.entryAt(entryIndex);
-            var result = model.cachedInspection(entryIndex).orElseGet(() -> {
+            var cached = model.cachedInspection(entryIndex);
+            if (cached.isEmpty()) {
                 startInspection(entryIndex, model);
-                return new MixinTargetInspector.Result(entry.mixinClasses(), List.of(),
-                        List.of(messages.get(ApprovalMessage.DETAIL_INSPECTION_LOADING)));
-            });
-            return new ApprovalDetailPanel(entry, result, messages);
+            }
+            var result = cached.orElseGet(() ->
+                    new MixinTargetInspector.Result(entry.mixinClasses(), List.of(), List.of()));
+            return new ApprovalDetailPanel(entry, result, messages, cached.isEmpty());
         });
     }
 

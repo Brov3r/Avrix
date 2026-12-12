@@ -55,17 +55,32 @@ class ApprovalLocalizationTest {
     }
 
     @Test
-    void shouldResolveEveryMessageInEveryLanguage() {
+    void shouldResolveEveryMessageInEveryLanguage() throws IOException {
+        Properties english = new Properties();
+        try (InputStream input = getClass().getResourceAsStream(
+                "/com/avrix/provider/zomboid/approval/translations/messages.properties")) {
+            assertThat(input).isNotNull();
+            english.load(new InputStreamReader(input, StandardCharsets.UTF_8));
+        }
+        for (ApprovalMessage message : ApprovalMessage.values()) {
+            assertThat(english.getProperty(message.key())).as(message.key())
+                    .isNotBlank().isNotEqualTo(message.key());
+        }
         for (ApprovalLanguage language : ApprovalLanguages.available()) {
             ApprovalMessages messages = new ApprovalMessages(language);
             for (ApprovalMessage message : ApprovalMessage.values()) {
                 assertThat(messages.get(message))
                         .as("%s / %s", language.code(), message.key())
-                        .isNotBlank();
+                        .isNotBlank().isNotEqualTo(message.key());
+                String pattern = english.getProperty(message.key());
+                for (int argument = 0; argument < 3; argument++) {
+                    if (pattern.contains("{" + argument + "}")) {
+                        assertThat(messages.format(message, "first-sentinel", "second-sentinel", "third-sentinel"))
+                                .as("%s / %s / argument %s", language.code(), message.key(), argument)
+                                .contains(List.of("first-sentinel", "second-sentinel", "third-sentinel").get(argument));
+                    }
+                }
             }
-            assertThat(messages.format(ApprovalMessage.LABEL_SHA256, "abc"))
-                    .as(language.code())
-                    .contains("abc");
         }
     }
 

@@ -3,12 +3,15 @@ package com.avrix.provider.zomboid.approval;
 import com.avrix.provider.zomboid.approval.ui.ApprovalFormatting;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.Console;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintWriter;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
@@ -23,8 +26,10 @@ import java.util.concurrent.TimeUnit;
 /**
  * Console approval frontend for headless and dedicated-server launches.
  * <p>
- * Input is polled on the calling thread and standard input is read without read-ahead, so commands that follow the
- * current answer remain available to the game after approval.
+ * Injected input is polled on the calling thread. Production stdin may have one outstanding byte read; if approval
+ * stops waiting, that read is handed to the next System.in consumer without reading ahead or closing stdin.
+ * The game must obtain System.in after approval returns rather than retain the previous stream reference.
+ * Unknown injected streams with unprovable EOF remain subject to the timeout instead of a blocking EOF probe.
  */
 public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFrontend {
 
@@ -43,12 +48,17 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
         this(createInput(), createWriter(), ApprovalTimeouts.readSeconds());
     }
 
+    ZomboidConsoleApprovalFrontend(PrintWriter out, int timeoutSeconds) {
+        this(createInput(), out, timeoutSeconds);
+    }
+
     /**
      * Creates a console frontend with explicit streams, primarily for tests.
      *
      * @param reader         input reader
      * @param out            prompt writer
      * @param timeoutSeconds input timeout in seconds
+     * @throws NullPointerException if {@code reader} or {@code out} is null
      */
     public ZomboidConsoleApprovalFrontend(BufferedReader reader, PrintWriter out, int timeoutSeconds) {
         this(new ReaderInput(Objects.requireNonNull(reader, "Reader cannot be null")), out, timeoutSeconds);
@@ -61,6 +71,7 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
      * @param charset        stream charset
      * @param out            prompt writer
      * @param timeoutSeconds input timeout in seconds
+     * @throws NullPointerException if {@code input}, {@code charset}, or {@code out} is null
      */
     ZomboidConsoleApprovalFrontend(InputStream input, Charset charset, PrintWriter out, int timeoutSeconds) {
         this(new StreamInput(
@@ -102,6 +113,7 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
         boolean denyAll = false;
 
         try {
+            input.beginRequest();
             out.println();
             out.println("=== Avrix plugin approval ===");
             for (int index = 0; index < pending.size(); index++) {
@@ -153,6 +165,8 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
         } catch (IOException e) {
             out.println("Failed to read approval input; all pending plugins will be denied.");
             return new ZomboidApprovalResponse(false, List.of());
+        } finally {
+            input.endRequest();
         }
     }
 
@@ -186,6 +200,9 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
         while (!Thread.currentThread().isInterrupted() && System.nanoTime() < deadlineNanos) {
             // Poll instead of blocking: a cancelled blocking read can steal server commands after the deadline.
             if (!input.ready()) {
+                if (input.atKnownEnd()) {
+                    return line.isEmpty() ? null : line.toString();
+                }
                 if (!pauseBeforeNextPoll()) {
                     return null;
                 }
@@ -235,6 +252,28 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
     private interface ConsoleInput {
 
         /**
+         * Acquires production stdin only for an actual approval request.
+         */
+        default void beginRequest() {
+        }
+
+        /**
+         * Transfers any outstanding production read to the next stdin consumer.
+         */
+        default void endRequest() {
+        }
+
+        /**
+         * Returns whether EOF is proven without attempting a possibly blocking read.
+         *
+         * @return {@code true} only after a known finite input is exhausted
+         * @throws IOException if EOF processing fails
+         */
+        default boolean atKnownEnd() throws IOException {
+            return false;
+        }
+
+        /**
          * Returns whether a character or encoded bytes are available without blocking.
          *
          * @return {@code true} when {@link #read()} can make progress
@@ -257,6 +296,68 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
          * @throws IOException if the input cannot be read
          */
         boolean consumeLineFeedIfAvailable() throws IOException;
+    }
+
+    private static final class SystemInput implements ConsoleInput {
+        private final Charset charset;
+        private ApprovalStdinHandoff handoff;
+        private StreamInput delegate;
+
+        private SystemInput(Charset charset) {
+            this.charset = charset;
+        }
+
+        /**
+         * Captures the current stdin without starting a background read.
+         */
+        @Override
+        public void beginRequest() {
+            handoff = new ApprovalStdinHandoff(System.in);
+            delegate = new StreamInput(handoff, charset);
+        }
+
+        /**
+         * Preserves an unconsumed pending byte, EOF, or error for the next stdin reader.
+         */
+        @Override
+        public void endRequest() {
+            if (handoff != null) {
+                handoff.handOff();
+            }
+        }
+
+        /**
+         * Polls a decoded character or a single pending stdin byte read.
+         *
+         * @return whether the next character or EOF can be read without waiting
+         * @throws IOException if readiness cannot be checked
+         */
+        @Override
+        public boolean ready() throws IOException {
+            return delegate.ready() || handoff.ready();
+        }
+
+        /**
+         * Reads only the byte or decoded character made available by the readiness check.
+         *
+         * @return a character, EOF, or the incomplete-character sentinel
+         * @throws IOException if stdin fails
+         */
+        @Override
+        public int read() throws IOException {
+            return delegate.read();
+        }
+
+        /**
+         * Consumes an immediately available LF without starting a new pending read.
+         *
+         * @return whether an LF was consumed
+         * @throws IOException if stdin fails
+         */
+        @Override
+        public boolean consumeLineFeedIfAvailable() throws IOException {
+            return delegate.consumeLineFeedIfAvailable();
+        }
     }
 
     /**
@@ -360,7 +461,8 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
             if (decoded.hasRemaining()) {
                 return decoded.get();
             }
-            while (!endOfInput && input.available() > 0) {
+            while (!endOfInput && (input.available() > 0
+                    || input instanceof ApprovalStdinHandoff handoff && handoff.completedRead())) {
                 int value = input.read();
                 if (value < 0) {
                     endOfInput = true;
@@ -377,6 +479,39 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
                 return decoded.get();
             }
             return endOfInput ? -1 : NO_CHARACTER;
+        }
+
+        /**
+         * Finalizes decoding only when a finite source is demonstrably exhausted.
+         *
+         * @return whether EOF is known and all decoded characters have been consumed
+         * @throws IOException if the source cannot be inspected
+         */
+        @Override
+        public boolean atKnownEnd() throws IOException {
+            if (!endOfInput && knownFiniteEnd()) {
+                endOfInput = true;
+                decode(true);
+            }
+            return endOfInput && !decoded.hasRemaining();
+        }
+
+        private boolean knownFiniteEnd() throws IOException {
+            if (input.getClass() == ByteArrayInputStream.class) {
+                return input.available() == 0;
+            }
+            if (input.getClass() == FileInputStream.class) {
+                FileChannel channel = ((FileInputStream) input).getChannel();
+                try {
+                    long position = channel.position();
+                    // A seek must succeed: a pipe or terminal is not a finite file even when available() is zero.
+                    channel.position(position);
+                    return position >= channel.size();
+                } catch (IOException | UnsupportedOperationException ignored) {
+                    return false;
+                }
+            }
+            return false;
         }
 
         /**
@@ -426,8 +561,7 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
     private static ConsoleInput createInput() {
         Console console = System.console();
         boolean terminal = console != null && console.isTerminal();
-        // System.in is shared with the game; byte reads keep later commands out of private read-ahead buffers.
-        return new StreamInput(System.in, stdinCharset(terminal));
+        return new SystemInput(stdinCharset(terminal));
     }
 
     static Charset stdinCharset(boolean terminal) {

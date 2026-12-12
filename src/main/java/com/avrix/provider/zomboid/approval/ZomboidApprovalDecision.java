@@ -13,6 +13,8 @@ public record ZomboidApprovalDecision(String sha256, boolean allow) {
     /**
      * Creates a validated decision.
      *
+     * @param sha256 non-null archive content hash
+     * @param allow whether the archive may be loaded
      * @throws NullPointerException if {@code sha256} is null
      */
     public ZomboidApprovalDecision {

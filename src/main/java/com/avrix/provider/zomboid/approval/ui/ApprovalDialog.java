@@ -28,6 +28,7 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Frame;
 import java.awt.Graphics2D;
 import java.awt.GridBagLayout;
 import java.awt.Image;
@@ -64,7 +65,7 @@ public final class ApprovalDialog {
         AtomicReference<ZomboidApprovalResponse> result =
                 new AtomicReference<>(new ZomboidApprovalResponse(false, List.of()));
 
-        JDialog dialog = new JDialog((java.awt.Frame) null, messages.get(ApprovalMessage.WINDOW_TITLE), true);
+        JDialog dialog = new JDialog((Frame) null, messages.get(ApprovalMessage.WINDOW_TITLE), true);
         dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         applyParentProcessIcon(dialog);
         dialog.getContentPane().setBackground(ZomboidApprovalTheme.WINDOW);

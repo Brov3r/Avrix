@@ -1,6 +1,9 @@
 package com.avrix.provider.zomboid.approval;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -23,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Verifies that console timeouts do not leave outstanding input reads.
  */
+@Timeout(10)
 public class ConsoleApprovalTimeoutTest {
 
     /**
@@ -43,6 +47,7 @@ public class ConsoleApprovalTimeoutTest {
 
             writer.write("status\n");
             writer.flush();
+            writer.close();
             assertThat(reader.readLine()).isEqualTo("status");
         }
     }
@@ -159,6 +164,7 @@ public class ConsoleApprovalTimeoutTest {
 
             writer.write("status\r\n".getBytes(StandardCharsets.UTF_8));
             writer.flush();
+            writer.close();
             assertThat(new String(pipe.readNBytes(8), StandardCharsets.UTF_8)).isEqualTo("status\r\n");
         }
     }
@@ -226,6 +232,7 @@ public class ConsoleApprovalTimeoutTest {
      * Verifies that a missing or invalid {@code stdin.encoding} falls back to UTF-8.
      */
     @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
     public void shouldFallBackToUtf8WithoutValidStdinEncoding() {
         String previous = System.getProperty("stdin.encoding");
         try {
@@ -267,6 +274,7 @@ public class ConsoleApprovalTimeoutTest {
 
             writer.write("status\n".getBytes(StandardCharsets.UTF_8));
             writer.flush();
+            writer.close();
             assertThat(new String(pipe.readNBytes(7), StandardCharsets.UTF_8)).isEqualTo("status\n");
         }
     }

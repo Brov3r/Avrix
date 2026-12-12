@@ -62,6 +62,7 @@ public final class ZomboidSwingApprovalFrontend implements ZomboidApprovalFronte
      *
      * @param timeoutSeconds time to wait for user input
      * @param mainClassName  child process entrypoint
+     * @throws NullPointerException if {@code mainClassName} is null
      */
     public ZomboidSwingApprovalFrontend(int timeoutSeconds, String mainClassName) {
         this.timeoutSeconds = Math.max(1, Math.min(ApprovalTimeouts.MAX_SECONDS, timeoutSeconds));

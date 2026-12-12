@@ -45,6 +45,19 @@ public record ZomboidApprovalEntry(
      * Human-readable names are sanitized and truncated for presentation. Identifiers, hashes, paths, and mixin
      * declarations are never sanitized or truncated; oversized values are rejected instead.
      *
+     * @param modId source mod identifier, or {@code null} for an empty identifier
+     * @param pluginId archive metadata identifier, or {@code null} for an empty identifier
+     * @param modAuthor optional author display text to sanitize and truncate
+     * @param displayName optional plugin display name to sanitize and truncate
+     * @param sourceType source kind, or {@code null} for an empty value
+     * @param sourceName optional source display name to sanitize and truncate
+     * @param workshopId optional Workshop item identifier
+     * @param jarPath non-null path of the archive requiring approval
+     * @param sha256 non-null archive content hash
+     * @param size reported archive size in bytes
+     * @param modifiedEpochMillis reported last-modified time, or zero when unavailable
+     * @param previousSha256 previously approved hash, or {@code null} when unavailable
+     * @param mixinClasses effective mixin declarations to normalize, or {@code null} for none
      * @throws NullPointerException if {@code jarPath} or {@code sha256} is null
      * @throws IllegalArgumentException if identity fields, paths, or mixin declarations exceed approval limits
      */

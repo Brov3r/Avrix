@@ -1,6 +1,7 @@
 package com.avrix.provider.zomboid.approval.ui;
 
 import com.avrix.provider.zomboid.approval.ApprovalLanguages;
+import com.avrix.provider.zomboid.approval.ApprovalMessage;
 import com.avrix.provider.zomboid.approval.ApprovalMessages;
 import com.avrix.provider.zomboid.approval.MixinTargetInspector;
 import com.avrix.provider.zomboid.approval.ZomboidApprovalEntry;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.util.List;
@@ -19,6 +21,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static com.avrix.provider.zomboid.approval.ui.ApprovalUiTestSupport.contents;
+import static com.avrix.provider.zomboid.approval.ui.ApprovalUiTestSupport.inspectionWorker;
+import static com.avrix.provider.zomboid.approval.ui.ApprovalUiTestSupport.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -36,7 +41,7 @@ public class ApprovalTableHeadlessTest {
      */
     @Test
     public void shouldPreserveSelectionsAcrossExpansion() throws Exception {
-        SwingUtilities.invokeAndWait(() -> {
+        onEdt(() -> {
             var messages = new ApprovalMessages();
             var model = new ApprovalTableModel(List.of(entry("a"), entry("b")), messages,
                     (path, mixins) -> new MixinTargetInspector.Result(mixins, List.of(), List.of()));
@@ -85,23 +90,27 @@ public class ApprovalTableHeadlessTest {
         var release = new CountDownLatch(1);
         var responsive = new CountDownLatch(1);
         var calls = new AtomicInteger();
+        var workerFailure = new AtomicReference<Throwable>();
         var inspectedOnEdt = new AtomicBoolean();
         var tableRef = new AtomicReference<ApprovalTable>();
         var firstPanel = new AtomicReference<ApprovalDetailPanel>();
-        var messages = new ApprovalMessages();
+        var messages = new ApprovalMessages(ApprovalLanguages.detect(Locale.ENGLISH));
         var model = new ApprovalTableModel(List.of(entry("a")), messages, (path, mixins) -> {
             calls.incrementAndGet();
             inspectedOnEdt.set(SwingUtilities.isEventDispatchThread());
             started.countDown();
             try {
-                release.await(10, TimeUnit.SECONDS);
+                if (!release.await(10, TimeUnit.SECONDS)) {
+                    workerFailure.set(new AssertionError("Test did not release inspection"));
+                }
             } catch (InterruptedException e) {
+                workerFailure.set(e);
                 Thread.currentThread().interrupt();
             }
             return new MixinTargetInspector.Result(mixins, List.of("example.Target"), List.of());
         });
         try {
-            SwingUtilities.invokeLater(() -> {
+            onEdt(() -> {
                 var table = new ApprovalTable(model, messages);
                 tableRef.set(table);
                 model.toggleExpanded(0);
@@ -110,7 +119,7 @@ public class ApprovalTableHeadlessTest {
                 table.detailPanel(0);
             });
             assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
-            SwingUtilities.invokeLater(responsive::countDown);
+            onEdt(responsive::countDown);
             assertThat(responsive.await(2, TimeUnit.SECONDS)).isTrue();
             assertThat(inspectedOnEdt).isFalse();
             assertThat(calls).hasValue(1);
@@ -120,7 +129,7 @@ public class ApprovalTableHeadlessTest {
             var refreshed = new AtomicBoolean();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (!refreshed.get() && System.nanoTime() < deadline) {
-                SwingUtilities.invokeAndWait(() -> refreshed.set(model.cachedInspection(0).isPresent()
+                onEdt(() -> refreshed.set(model.cachedInspection(0).isPresent()
                         && tableRef.get().detailPanel(0) != firstPanel.get()));
                 if (!refreshed.get()) {
                     Thread.sleep(10);
@@ -128,15 +137,22 @@ public class ApprovalTableHeadlessTest {
             }
             assertThat(refreshed).isTrue();
             assertThat(model.cachedInspection(0).orElseThrow().targetClasses()).containsExactly("example.Target");
-            SwingUtilities.invokeAndWait(() -> {
+            assertThat(workerFailure.get()).isNull();
+            onEdt(() -> {
+                ApprovalDetailPanel completed = tableRef.get().detailPanel(0);
+                String englishHeading = messages.get(ApprovalMessage.DETAIL_SECTION_METADATA);
+                assertThat(contents(completed)).contains(englishHeading);
                 messages.setLanguage(ApprovalLanguages.detect(Locale.of("ru")));
                 tableRef.get().languageChanged();
-                assertThat(tableRef.get().detailPanel(0)).isNotSameAs(firstPanel.get());
+                ApprovalDetailPanel translated = tableRef.get().detailPanel(0);
+                assertThat(translated).isNotSameAs(completed);
+                assertThat(contents(translated)).contains(messages.get(ApprovalMessage.DETAIL_SECTION_METADATA))
+                        .doesNotContain(englishHeading);
             });
             assertThat(calls).hasValue(1);
         } finally {
             release.countDown();
-            SwingUtilities.invokeAndWait(() -> {
+            onEdt(() -> {
                 if (tableRef.get() != null) {
                     tableRef.get().cancelInspections();
                 }
@@ -156,6 +172,10 @@ public class ApprovalTableHeadlessTest {
         var interrupted = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var calls = new AtomicInteger();
+        var finished = new CountDownLatch(1);
+        var doneOnEdt = new CountDownLatch(1);
+        var workerFailure = new AtomicReference<Throwable>();
+        var firstPanel = new AtomicReference<ApprovalDetailPanel>();
         var tableRef = new AtomicReference<ApprovalTable>();
         var messages = new ApprovalMessages();
         var model = new ApprovalTableModel(List.of(entry("a"), entry("b")), messages,
@@ -163,32 +183,53 @@ public class ApprovalTableHeadlessTest {
                     calls.incrementAndGet();
                     started.countDown();
                     try {
-                        release.await(10, TimeUnit.SECONDS);
+                        if (!release.await(10, TimeUnit.SECONDS)) {
+                            workerFailure.set(new AssertionError("Test did not cancel inspection"));
+                        }
                     } catch (InterruptedException e) {
                         interrupted.countDown();
                         Thread.currentThread().interrupt();
+                    } finally {
+                        finished.countDown();
                     }
                     return new MixinTargetInspector.Result(mixins, List.of("example.Target"), List.of());
                 });
         try {
-            SwingUtilities.invokeLater(() -> {
+            onEdt(() -> {
                 var table = new ApprovalTable(model, messages);
                 tableRef.set(table);
                 model.toggleExpanded(0);
                 table.updateRowHeights();
-                table.detailPanel(0);
+                firstPanel.set(table.detailPanel(0));
+                var worker = inspectionWorker(table, 0);
+                assertThat(worker).isNotNull();
+                worker.addPropertyChangeListener(event -> {
+                    if ("state".equals(event.getPropertyName()) && event.getNewValue() == SwingWorker.StateValue.DONE) {
+                        if (!SwingUtilities.isEventDispatchThread()) {
+                            workerFailure.set(new AssertionError("Worker completion notification must run on EDT"));
+                        }
+                        doneOnEdt.countDown();
+                    }
+                });
             });
             assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
 
-            SwingUtilities.invokeAndWait(() -> tableRef.get().cancelInspections());
+            onEdt(() -> tableRef.get().cancelInspections());
             assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(calls).hasValue(1);
+            assertThat(finished.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(doneOnEdt.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(workerFailure.get()).isNull();
 
-            SwingUtilities.invokeAndWait(() -> tableRef.get().detailPanel(1));
+            onEdt(() -> {
+                assertThat(tableRef.get().detailPanel(0)).as("cancelled completion must not refresh the panel")
+                        .isSameAs(firstPanel.get());
+                tableRef.get().detailPanel(1);
+            });
             assertThat(calls).hasValue(1);
         } finally {
             release.countDown();
-            SwingUtilities.invokeAndWait(() -> {
+            onEdt(() -> {
                 if (tableRef.get() != null) {
                     tableRef.get().cancelInspections();
                 }
@@ -230,7 +271,7 @@ public class ApprovalTableHeadlessTest {
         var model = new ApprovalTableModel(List.of(entry), messages,
                 (path, mixins) -> new MixinTargetInspector.Result(mixins, List.of(), List.of()));
 
-        SwingUtilities.invokeAndWait(() -> {
+        onEdt(() -> {
             var table = new ApprovalTable(model, messages);
             try {
                 table.setRowHeight(ApprovalColumns.BASE_ROW_HEIGHT);

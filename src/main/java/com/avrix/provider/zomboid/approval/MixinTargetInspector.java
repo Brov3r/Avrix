@@ -1,6 +1,7 @@
 package com.avrix.provider.zomboid.approval;
 
 import com.avrix.mixin.MixinIntrospector;
+import com.avrix.utils.DisplayText;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -75,7 +76,7 @@ public final class MixinTargetInspector {
 
             return new Result(mixins, targets.stream().sorted().toList(), issues);
         } catch (IOException | RuntimeException e) {
-            return new Result(List.of(), List.of(), List.of("Cannot read plugin archive: " + message(e)));
+            return new Result(mixins, List.of(), List.of("Cannot read plugin archive: " + message(e)));
         }
     }
 
@@ -111,7 +112,7 @@ public final class MixinTargetInspector {
     public record Result(List<String> mixinClasses, List<String> targetClasses, List<String> issues) {
 
         /**
-         * Creates an immutable inspection result.
+         * Creates an immutable, bounded display result without changing archive or metadata identities.
          *
          * @param mixinClasses  declared mixin class names
          * @param targetClasses unique target class names
@@ -125,6 +126,7 @@ public final class MixinTargetInspector {
 
         private static List<String> boundedDisplay(List<String> values) {
             return values == null ? List.of() : values.stream().limit(ApprovalLimits.MAX_MIXINS)
+                    .map(DisplayText::sanitizeSingleLine)
                     .map(ApprovalLimits::displayText).toList();
         }
     }

@@ -1,6 +1,7 @@
 package com.avrix.provider.zomboid.approval;
 
 import java.io.BufferedReader;
+import java.io.FilterWriter;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
@@ -34,8 +35,9 @@ public final class ZomboidApprovalBatch {
      * Writes one approval request.
      *
      * @param writer  destination writer
-     * @param entries pending archives
+     * @param entries pending archives, or {@code null} for none
      * @throws IOException if the request cannot be written or exceeds protocol limits
+     * @throws NullPointerException if {@code writer} or any pending archive entry is null
      */
     public static void writeRequest(Writer writer, List<ZomboidApprovalEntry> entries) throws IOException {
         Objects.requireNonNull(writer, "Writer cannot be null");
@@ -73,6 +75,7 @@ public final class ZomboidApprovalBatch {
      * @param reader source reader
      * @return pending archive entries
      * @throws IOException if the protocol is malformed, truncated, or exceeds its limits
+     * @throws NullPointerException if {@code reader} is null
      */
     public static List<ZomboidApprovalEntry> readRequest(Reader reader) throws IOException {
         Objects.requireNonNull(reader, "Reader cannot be null");
@@ -126,8 +129,9 @@ public final class ZomboidApprovalBatch {
      * Writes one approval response.
      *
      * @param writer   destination writer
-     * @param response response to write
+     * @param response response to write, or {@code null} for no persisted decisions
      * @throws IOException if the response cannot be written or exceeds protocol limits
+     * @throws NullPointerException if {@code writer} is null
      */
     public static void writeResponse(Writer writer, ZomboidApprovalResponse response) throws IOException {
         Objects.requireNonNull(writer, "Writer cannot be null");
@@ -162,6 +166,7 @@ public final class ZomboidApprovalBatch {
      * @param reader source reader
      * @return parsed response
      * @throws IOException if the protocol is malformed, truncated, or exceeds its limits
+     * @throws NullPointerException if {@code reader} is null
      */
     public static ZomboidApprovalResponse readResponse(Reader reader) throws IOException {
         Objects.requireNonNull(reader, "Reader cannot be null");
@@ -316,7 +321,7 @@ public final class ZomboidApprovalBatch {
         }
     }
 
-    private static final class LimitedWriter extends java.io.FilterWriter {
+    private static final class LimitedWriter extends FilterWriter {
 
         private int remaining;
         private int lineLength;
@@ -345,6 +350,8 @@ public final class ZomboidApprovalBatch {
          * @param offset the starting index in {@code characters}
          * @param length the number of characters to write
          * @throws IOException if a limit is exceeded or the underlying writer fails
+         * @throws NullPointerException if {@code characters} is null
+         * @throws IndexOutOfBoundsException if the requested range lies outside {@code characters}
          */
         @Override
         public void write(char[] characters, int offset, int length) throws IOException {
@@ -361,6 +368,8 @@ public final class ZomboidApprovalBatch {
          * @param offset the starting index in {@code text}
          * @param length the number of characters to write
          * @throws IOException if a limit is exceeded or the underlying writer fails
+         * @throws NullPointerException if {@code text} is null
+         * @throws IndexOutOfBoundsException if the requested range lies outside {@code text}
          */
         @Override
         public void write(String text, int offset, int length) throws IOException {

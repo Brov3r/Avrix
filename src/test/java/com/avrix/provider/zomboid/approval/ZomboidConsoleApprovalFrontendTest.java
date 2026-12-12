@@ -3,6 +3,8 @@ package com.avrix.provider.zomboid.approval;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -23,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Tests the console approval frontend with scripted input.
  */
 @DisplayName("Console approval frontend tests")
+@Timeout(10)
 class ZomboidConsoleApprovalFrontendTest {
 
     @Test
@@ -155,6 +158,8 @@ class ZomboidConsoleApprovalFrontendTest {
     }
 
     @Test
+    @ResourceLock("System.in")
+    @ResourceLock("System.out")
     @DisplayName("Should keep the prompt writer captured before System.out redirection")
     void shouldKeepPromptWriterCapturedBeforeRedirection() throws Exception {
         Assumptions.assumeTrue(
@@ -165,14 +170,15 @@ class ZomboidConsoleApprovalFrontendTest {
         InputStream originalIn = System.in;
         PrintStream originalOut = System.out;
         ByteArrayOutputStream prompts = new ByteArrayOutputStream();
-        try {
+        try (var promptStream = new PrintStream(prompts, true, StandardCharsets.UTF_8);
+             var redirectedStream = new PrintStream(OutputStream.nullOutputStream(), true, StandardCharsets.UTF_8)) {
             System.setIn(new ByteArrayInputStream("n\nn\n".getBytes(StandardCharsets.UTF_8)));
-            System.setOut(new PrintStream(prompts, true, StandardCharsets.UTF_8));
+            System.setOut(promptStream);
 
             ZomboidConsoleApprovalFrontend frontend = new ZomboidConsoleApprovalFrontend();
 
             // Simulate Main redirecting System.out before plugins (and approval) are processed.
-            System.setOut(new PrintStream(OutputStream.nullOutputStream(), true, StandardCharsets.UTF_8));
+            System.setOut(redirectedStream);
 
             ZomboidApprovalResponse response = frontend.request(List.of(entry("a", "First")));
 

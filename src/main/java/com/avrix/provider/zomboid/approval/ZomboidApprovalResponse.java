@@ -12,6 +12,10 @@ public record ZomboidApprovalResponse(boolean persist, List<ZomboidApprovalDecis
 
     /**
      * Creates a response with an immutable decision list.
+     *
+     * @param persist whether the decisions should be stored for future launches
+     * @param decisions decisions to copy, or {@code null} for an empty list
+     * @throws NullPointerException if {@code decisions} contains a null entry
      */
     public ZomboidApprovalResponse {
         decisions = decisions == null ? List.of() : List.copyOf(decisions);

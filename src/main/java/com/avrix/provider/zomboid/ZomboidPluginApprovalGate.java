@@ -1,32 +1,26 @@
 package com.avrix.provider.zomboid;
 
+import com.avrix.api.GameProvider;
 import com.avrix.api.PluginApprovalGate;
 import com.avrix.api.PluginArchive;
 import com.avrix.core.Environment;
 import com.avrix.core.Metadata;
-import com.avrix.utils.FatalErrors;
+import com.avrix.provider.zomboid.ZomboidApprovalStore.StoredDecision;
 import com.avrix.provider.zomboid.approval.ZomboidApprovalDecision;
 import com.avrix.provider.zomboid.approval.ZomboidApprovalEntry;
 import com.avrix.provider.zomboid.approval.ZomboidApprovalFrontend;
 import com.avrix.provider.zomboid.approval.ZomboidApprovalResponse;
+import com.avrix.utils.FatalErrors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.Base64;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -38,35 +32,27 @@ import java.util.Set;
 /**
  * Applies the {@code avrix.plugin.policy} policy to plugin archives discovered from active Project Zomboid mods.
  * <p>
- * Decisions are bound to the SHA-256 of the archive and stored in one per-user file under
- * {@link com.avrix.api.GameProvider#getConfigRoot()}. Pending archives are collected in memory and resolved through a
+ * Decisions are bound to the SHA-256 of the archive and stored in one file under the provider's configuration root,
+ * {@link GameProvider#getConfigRoot()}. Pending archives are collected in memory and resolved through a
  * {@link ZomboidApprovalFrontend} before the loader retries them in the same process launch.
  */
 public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ZomboidPluginApprovalGate.class);
 
-    private static final String VERSION_LINE = "VERSION\t3";
-    private static final String APPROVALS_FILE_NAME = "plugin-approvals.txt";
-    private static final Object STORE_WRITE_LOCK = new Object();
-
     private static final String POLICY_PROMPT = "prompt";
     private static final String POLICY_DENY_NEW = "deny-new";
     private static final String POLICY_ALLOW_ALL = "allow-all";
 
-    private final Path approvalsFile;
+    private final ZomboidApprovalStore store;
     private final Environment environment;
     private final Policy policy;
     private final ZomboidApprovalFrontend frontend;
 
-    private final Map<String, StoredDecision> approvals = new HashMap<>();
-    private final Map<String, StoredDecision> unsavedDecisions = new HashMap<>();
     private final Map<String, Boolean> sessionDecisions = new HashMap<>();
     private final Set<String> resolvedThisSession = new HashSet<>();
     private final List<ZomboidApprovalEntry> pending = new ArrayList<>();
     private final Set<String> pendingHashes = new HashSet<>();
-
-    private boolean storageAvailable = true;
 
     /**
      * Creates an approval gate.
@@ -87,7 +73,6 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
                 .toAbsolutePath()
                 .normalize();
 
-        this.approvalsFile = normalizedConfigRoot.resolve(APPROVALS_FILE_NAME);
         ZomboidApprovalFrontend resolvedFrontend = frontend != null
                 ? frontend
                 : ZomboidApprovalFrontend.denyAll();
@@ -99,8 +84,7 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
                 resolvedFrontend.supportsInteractivePrompt()
         );
 
-        prepareStorage();
-        loadApprovals();
+        this.store = new ZomboidApprovalStore(normalizedConfigRoot, LOGGER);
         LOGGER.info("Workshop plugin approval policy: [{}]", policy.displayName);
     }
 
@@ -138,7 +122,7 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
     @Override
     public synchronized void flushPending() {
         if (pending.isEmpty()) {
-            saveUnsavedDecisions();
+            store.flush();
             return;
         }
 
@@ -159,13 +143,7 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
             resolvedThisSession.add(entry.sha256());
         }
 
-        saveUnsavedDecisions();
-    }
-
-    private void saveUnsavedDecisions() {
-        if (!unsavedDecisions.isEmpty()) {
-            saveApprovals();
-        }
+        store.flush();
     }
 
     private Status evaluateInternal(PluginArchive archive, Metadata metadata, String contentHash) {
@@ -200,7 +178,7 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
             return sessionDecision ? Status.APPROVED : Status.DENIED;
         }
 
-        StoredDecision stored = approvals.get(sha256);
+        StoredDecision stored = store.get(sha256);
         if (stored != null) {
             return stored.allow() ? Status.APPROVED : Status.DENIED;
         }
@@ -280,24 +258,9 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
                 sha256,
                 size,
                 modified,
-                previousHash(modId, pluginIdentity, sha256),
+                store.previousHash(modId, pluginIdentity, sha256),
                 metadata == null ? List.of() : metadata.mixinsFor(environment)
         );
-    }
-
-    private String previousHash(String modId, String pluginId, String currentHash) {
-        // Matching only by mod ID would attribute another plugin's approval to a new archive in the same mod.
-        if (pluginId.isBlank()) {
-            return "";
-        }
-        return approvals.values().stream()
-                .filter(StoredDecision::allow)
-                .filter(decision -> decision.modId().equals(modId))
-                .filter(decision -> decision.pluginId().equals(pluginId))
-                .filter(decision -> !decision.sha256().equals(currentHash))
-                .max(Comparator.comparingLong(StoredDecision::time))
-                .map(StoredDecision::sha256)
-                .orElse("");
     }
 
     private void applyResponse(List<ZomboidApprovalEntry> batch, ZomboidApprovalResponse response) {
@@ -325,7 +288,7 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
             if (!response.persist()) {
                 continue;
             }
-            if (!storageAvailable) {
+            if (!store.isAvailable()) {
                 LOGGER.warn("Approval store is unavailable; decision for {} is session-only", decision.sha256());
                 continue;
             }
@@ -341,109 +304,7 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
                     entry.workshopId(),
                     entry.pluginId()
             );
-            approvals.put(decision.sha256(), stored);
-            unsavedDecisions.put(decision.sha256(), stored);
-        }
-    }
-
-    private void prepareStorage() {
-        try {
-            Files.createDirectories(approvalsFile.getParent());
-        } catch (IOException e) {
-            storageAvailable = false;
-            LOGGER.warn("Failed to create plugin approval directory [{}]", approvalsFile.getParent(), e);
-        }
-    }
-
-    private void loadApprovals() {
-        try {
-            approvals.putAll(readApprovals());
-            LOGGER.info("Loaded {} plugin approval decision(s) from [{}]", approvals.size(), approvalsFile);
-        } catch (IOException e) {
-            LOGGER.warn("Failed to read plugin approvals [{}]; starting with an empty store", approvalsFile, e);
-            approvals.clear();
-        }
-    }
-
-    private Map<String, StoredDecision> readApprovals() throws IOException {
-        Map<String, StoredDecision> result = new HashMap<>();
-        if (!Files.notExists(approvalsFile)) {
-            for (String line : Files.readAllLines(approvalsFile, StandardCharsets.UTF_8)) {
-                parseLine(line.split("\t", -1), result);
-            }
-        }
-        return result;
-    }
-
-    private static void parseLine(String[] parts, Map<String, StoredDecision> target) {
-        if (parts.length < 8 || !"APPROVAL".equals(parts[0])) {
-            return;
-        }
-
-        String sha256 = parts[1];
-        Boolean allow = parseBoolean(parts[2]);
-        long time = parseLong(parts[3]);
-        String modId = decode(parts[4]);
-        String sourceType = decode(parts[5]);
-        String sourceName = decode(parts[6]);
-        String workshopId = decode(parts[7]);
-        // Version 2 entries have no plugin identity and cannot be used as a previous version of a specific archive.
-        String pluginId = parts.length > 8 ? decode(parts[8]) : "";
-        if (sha256.isBlank() || allow == null) {
-            return;
-        }
-
-        target.put(sha256, new StoredDecision(
-                sha256,
-                allow,
-                time,
-                modId,
-                sourceType,
-                sourceName,
-                workshopId,
-                pluginId
-        ));
-    }
-
-    private boolean saveApprovals() {
-        if (!storageAvailable) {
-            return false;
-        }
-
-        // File locks overlap rather than wait inside one JVM, so serialize local writers before locking on disk.
-        synchronized (STORE_WRITE_LOCK) {
-            Path lockFile = approvalsFile.resolveSibling("plugin-approvals.lock");
-            try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-                    FileLock ignored = channel.lock()) {
-                Map<String, StoredDecision> merged = readApprovals();
-                merged.putAll(unsavedDecisions);
-                StringBuilder content = new StringBuilder(VERSION_LINE).append('\n');
-                merged.values().stream()
-                        .sorted(Comparator.comparing(StoredDecision::sha256))
-                        .forEach(decision -> content.append("APPROVAL")
-                                .append('\t').append(decision.sha256())
-                                .append('\t').append(decision.allow())
-                                .append('\t').append(decision.time())
-                                .append('\t').append(encode(decision.modId()))
-                                .append('\t').append(encode(decision.sourceType()))
-                                .append('\t').append(encode(decision.sourceName()))
-                                .append('\t').append(encode(decision.workshopId()))
-                                .append('\t').append(encode(decision.pluginId()))
-                                .append('\n'));
-                writeAtomically(approvalsFile, content.toString());
-                approvals.clear();
-                approvals.putAll(merged);
-                unsavedDecisions.clear();
-                LOGGER.info("Saved {} plugin approval decision(s) to [{}]", approvals.size(), approvalsFile);
-                return true;
-            } catch (IOException e) {
-                LOGGER.warn(
-                        "Failed to save plugin approval store [{}]; decisions remain session-only",
-                        approvalsFile,
-                        e
-                );
-                return false;
-            }
+            store.remember(stored);
         }
     }
 
@@ -503,64 +364,8 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
         return resolved;
     }
 
-    private static Boolean parseBoolean(String value) {
-        if ("true".equalsIgnoreCase(value) || "1".equals(value)) {
-            return Boolean.TRUE;
-        }
-        if ("false".equalsIgnoreCase(value) || "0".equals(value)) {
-            return Boolean.FALSE;
-        }
-        return null;
-    }
-
-    private static long parseLong(String value) {
-        try {
-            return Long.parseLong(value);
-        } catch (NumberFormatException e) {
-            return 0L;
-        }
-    }
-
-    private static String encode(String value) {
-        if (value == null || value.isEmpty()) {
-            return "";
-        }
-        return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static String decode(String value) {
-        if (value == null || value.isEmpty()) {
-            return "";
-        }
-        try {
-            return new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
-        } catch (IllegalArgumentException e) {
-            return "";
-        }
-    }
-
     private static String pluginId(Metadata metadata) {
         return metadata == null ? "unknown" : metadata.id();
-    }
-
-    private static void writeAtomically(Path file, String content) throws IOException {
-        Files.createDirectories(file.getParent());
-        Path temporary = Files.createTempFile(file.getParent(), file.getFileName() + "-", ".tmp");
-        try {
-            Files.writeString(temporary, content, StandardCharsets.UTF_8);
-            try {
-                Files.move(
-                        temporary,
-                        file,
-                        StandardCopyOption.REPLACE_EXISTING,
-                        StandardCopyOption.ATOMIC_MOVE
-                );
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
     }
 
     private enum Policy {
@@ -582,20 +387,5 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
         Policy(String displayName) {
             this.displayName = displayName;
         }
-    }
-
-    /**
-     * Persistent allow or deny decision bound to one archive hash.
-     */
-    private record StoredDecision(
-            String sha256,
-            boolean allow,
-            long time,
-            String modId,
-            String sourceType,
-            String sourceName,
-            String workshopId,
-            String pluginId
-    ) {
     }
 }

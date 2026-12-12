@@ -6,8 +6,11 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.jar.JarEntry;
@@ -91,8 +94,8 @@ public class ApprovalProtocolLimitsTest {
         StringWriter encoded = new StringWriter();
         ZomboidApprovalBatch.writeRequest(encoded, List.of(entry("Author")));
         String[] parts = encoded.toString().lines().skip(1).findFirst().orElseThrow().split("\t", -1);
-        parts[3] = java.util.Base64.getEncoder().encodeToString("x".repeat(ApprovalLimits.MAX_FIELD_CHARACTERS + 1)
-                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        parts[3] = Base64.getEncoder().encodeToString("x".repeat(ApprovalLimits.MAX_FIELD_CHARACTERS + 1)
+                .getBytes(StandardCharsets.UTF_8));
         assertThatThrownBy(() -> ZomboidApprovalBatch.readRequest(new StringReader("REQ\t1\n"
                 + String.join("\t", parts) + "\nEND\n")))
                 .isInstanceOf(IOException.class).hasMessageContaining("decoded length");
@@ -153,21 +156,27 @@ public class ApprovalProtocolLimitsTest {
                 directory.resolve("plugin.jar"), "a".repeat(64), 0L, 0L, "", List.of());
     }
 
-    private static final class WriterDiscard extends java.io.Writer {
+    private static final class WriterDiscard extends Writer {
 
         private static final WriterDiscard INSTANCE = new WriterDiscard();
 
-        /** {@inheritDoc} */
+        /**
+         * Discards the requested character range.
+         *
+         * @param characters unused source characters
+         * @param offset unused range start
+         * @param length unused range length
+         */
         @Override
         public void write(char[] characters, int offset, int length) {
         }
 
-        /** {@inheritDoc} */
+        /** Completes a flush without retaining output. */
         @Override
         public void flush() {
         }
 
-        /** {@inheritDoc} */
+        /** Releases no resources because this writer retains none. */
         @Override
         public void close() {
         }

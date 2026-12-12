@@ -9,11 +9,17 @@ import com.avrix.provider.zomboid.approval.ZomboidApprovalResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.io.File;
 import java.net.URLClassLoader;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -29,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Verifies approval-store merging across stale snapshots, threads, and independent JVMs.
  */
+@ResourceLock(value = Resources.SYSTEM_PROPERTIES, mode = ResourceAccessMode.READ)
 public class ApprovalStoreConcurrencyTest {
 
     @TempDir
@@ -65,15 +72,31 @@ public class ApprovalStoreConcurrencyTest {
             gates.add(gate);
         }
         CountDownLatch start = new CountDownLatch(1);
-        try (var executor = Executors.newFixedThreadPool(gates.size())) {
+        CountDownLatch ready = new CountDownLatch(gates.size());
+        var executor = Executors.newFixedThreadPool(gates.size(), Thread.ofVirtual().factory());
+        try {
             var futures = gates.stream().map(gate -> executor.submit(() -> {
-                start.await();
+                ready.countDown();
+                assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
                 gate.flushPending();
                 return null;
             })).toList();
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
             start.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             for (var future : futures) {
-                future.get(10, TimeUnit.SECONDS);
+                future.get(Math.max(1L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            }
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+            boolean interrupted = Thread.interrupted();
+            try {
+                assertThat(executor.awaitTermination(3, TimeUnit.SECONDS)).as("store writers stopped").isTrue();
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
             }
         }
         assertSaved(directory, gates.size());
@@ -98,7 +121,21 @@ public class ApprovalStoreConcurrencyTest {
                         .start());
             }
             awaitChildrenReady(directory, children, 20);
-            Files.createFile(directory.resolve("save"));
+            try (FileChannel lockChannel = FileChannel.open(directory.resolve("plugin-approvals.lock"),
+                    StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                 FileLock lock = lockChannel.lock()) {
+                assertThat(lock.isValid()).isTrue();
+                Files.createFile(directory.resolve("save"));
+                awaitChildrenReady(directory, children, 5, "attempt-");
+                for (Process child : children) {
+                    assertThat(child.waitFor(200, TimeUnit.MILLISECONDS))
+                            .as("a released writer must wait for the parent-owned store lock").isFalse();
+                }
+                assertThat(directory.resolve("plugin-approvals.txt")).doesNotExist();
+                for (int index = 1; index <= children.size(); index++) {
+                    assertThat(directory.resolve("saved-" + index)).doesNotExist();
+                }
+            }
             for (int index = 0; index < children.size(); index++) {
                 Process child = children.get(index);
                 assertThat(child.waitFor(10, TimeUnit.SECONDS)).isTrue();
@@ -108,8 +145,25 @@ public class ApprovalStoreConcurrencyTest {
             assertSaved(directory, 2);
         } finally {
             for (Process child : children) {
-                child.destroyForcibly();
-                child.waitFor(5, TimeUnit.SECONDS);
+                if (child.isAlive()) {
+                    child.destroyForcibly();
+                }
+            }
+            boolean interrupted = Thread.interrupted();
+            try {
+                for (Process child : children) {
+                    try {
+                        assertThat(child.waitFor(5, TimeUnit.SECONDS)).as("child %s stopped", child.pid()).isTrue();
+                    } finally {
+                        child.getOutputStream().close();
+                        child.getInputStream().close();
+                        child.getErrorStream().close();
+                    }
+                }
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
             }
         }
     }
@@ -147,11 +201,16 @@ public class ApprovalStoreConcurrencyTest {
     }
 
     private static void awaitChildrenReady(Path root, List<Process> children, int timeoutSeconds) throws Exception {
+        awaitChildrenReady(root, children, timeoutSeconds, "ready-");
+    }
+
+    private static void awaitChildrenReady(Path root, List<Process> children, int timeoutSeconds, String prefix)
+            throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
         while (System.nanoTime() < deadline) {
             boolean ready = true;
             for (int index = 1; index <= children.size(); index++) {
-                if (!Files.isRegularFile(root.resolve("ready-" + index))) {
+                if (!Files.isRegularFile(root.resolve(prefix + index))) {
                     ready = false;
                     break;
                 }
@@ -162,7 +221,7 @@ public class ApprovalStoreConcurrencyTest {
 
             for (int index = 0; index < children.size(); index++) {
                 int childIndex = index + 1;
-                if (!children.get(index).isAlive() && !Files.isRegularFile(root.resolve("ready-" + childIndex))) {
+                if (!children.get(index).isAlive() && !Files.isRegularFile(root.resolve(prefix + childIndex))) {
                     throw new IllegalStateException(
                             "Child " + childIndex + " exited before readiness: " + childOutput(root, childIndex)
                     );
@@ -234,7 +293,16 @@ public class ApprovalStoreConcurrencyTest {
                 }
                 Thread.sleep(10);
             }
+            try (FileChannel probeChannel = FileChannel.open(root.resolve("plugin-approvals.lock"),
+                    StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                 FileLock probe = probeChannel.tryLock()) {
+                if (probe != null) {
+                    throw new IllegalStateException("Parent must hold the shared OS store lock");
+                }
+            }
+            Files.createFile(root.resolve("attempt-" + index));
             gate.flushPending();
+            Files.createFile(root.resolve("saved-" + index));
         }
     }
 }

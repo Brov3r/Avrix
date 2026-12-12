@@ -14,6 +14,11 @@ public record ApprovalLanguage(String code, Locale locale, String displayName) {
 
     /**
      * Creates a validated language descriptor.
+     *
+     * @param code locale tag identifying the language bundle
+     * @param locale locale used to resolve translated messages
+     * @param displayName native language name, or {@code null} to display the code
+     * @throws NullPointerException if {@code code} or {@code locale} is null
      */
     public ApprovalLanguage {
         code = Objects.requireNonNull(code, "Language code cannot be null");

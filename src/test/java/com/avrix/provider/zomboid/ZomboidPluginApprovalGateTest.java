@@ -15,6 +15,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -23,11 +25,14 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -80,13 +85,22 @@ class ZomboidPluginApprovalGateTest {
                 Environment.SERVER,
                 "prompt",
                 new ZomboidApprovalFrontend() {
-                    /** {@inheritDoc} */
+                    /**
+                     * Approves the complete interactive server batch without persisting it.
+                     *
+                     * @param pending archives awaiting approval
+                     * @return session-only allow decisions for the supplied batch
+                     */
                     @Override
                     public ZomboidApprovalResponse request(List<ZomboidApprovalEntry> pending) {
                         return new ZomboidApprovalResponse(false, decisions(pending, true));
                     }
 
-                    /** {@inheritDoc} */
+                    /**
+                     * Keeps the explicitly configured server prompt policy active.
+                     *
+                     * @return always {@code true}
+                     */
                     @Override
                     public boolean supportsInteractivePrompt() {
                         return true;
@@ -119,16 +133,22 @@ class ZomboidPluginApprovalGateTest {
     @Test
     @DisplayName("Should skip an archive when the frontend returns no decisions")
     void shouldSkipWhenFrontendCancels() {
+        var calls = new AtomicInteger();
         ZomboidPluginApprovalGate service = service(
                 Environment.CLIENT,
                 "prompt",
-                pending -> new ZomboidApprovalResponse(false, List.of())
+                pending -> {
+                    calls.incrementAndGet();
+                    return new ZomboidApprovalResponse(false, List.of());
+                }
         );
 
         assertThat(service.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.PENDING);
         service.flushPending();
 
         assertThat(service.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.PENDING);
+        service.flushPending();
+        assertThat(calls).hasValue(1);
         assertThat(approvalsFile).doesNotExist();
     }
 
@@ -338,9 +358,6 @@ class ZomboidPluginApprovalGateTest {
         first.flushPending();
         String alphaHash = alphaBatch.get().get(0).sha256();
 
-        // Keep the beta decision strictly newer so a mod-wide lookup would select it for alpha.
-        Thread.sleep(5);
-
         AtomicReference<List<ZomboidApprovalEntry>> betaBatch = new AtomicReference<>();
         ZomboidPluginApprovalGate second = service(Environment.CLIENT, "prompt", allowFrontend(true, betaBatch));
         assertThat(second.evaluate(archive(betaJar, "shared-mod"), metadata("beta")))
@@ -349,6 +366,17 @@ class ZomboidPluginApprovalGateTest {
         assertThat(betaBatch.get()).hasSize(1);
         assertThat(betaBatch.get().get(0).previousSha256()).isEmpty();
         String betaHash = betaBatch.get().get(0).sha256();
+        List<String> timestamped = new ArrayList<>();
+        for (String line : Files.readAllLines(approvalsFile)) {
+            if (line.startsWith("APPROVAL\t")) {
+                String[] parts = line.split("\t", -1);
+                parts[3] = parts[1].equals(betaHash) ? "2" : "1";
+                line = String.join("\t", parts);
+            }
+            timestamped.add(line);
+        }
+        // Fixed timestamps make beta strictly newer without relying on wall-clock resolution.
+        Files.write(approvalsFile, timestamped);
 
         Files.writeString(alphaJar, "alpha-v2");
         AtomicReference<List<ZomboidApprovalEntry>> changedBatch = new AtomicReference<>();
@@ -372,26 +400,16 @@ class ZomboidPluginApprovalGateTest {
 
     @Test
     @DisplayName("Should load version 2 decisions and not attribute them as a previous plugin version")
-    void shouldKeepLegacyDecisionWithoutPluginIdentity() throws IOException {
+    void shouldKeepLegacyDecisionWithoutPluginIdentity() throws Exception {
         Path legacyJar = tempDir.resolve("legacy.jar");
         Files.writeString(legacyJar, "legacy-v1");
 
-        AtomicReference<List<ZomboidApprovalEntry>> firstBatch = new AtomicReference<>();
-        ZomboidPluginApprovalGate first = service(Environment.CLIENT, "prompt", allowFrontend(true, firstBatch));
-        assertThat(first.evaluate(archive(legacyJar, "legacy-mod"), metadata("legacy-plugin")))
-                .isEqualTo(PluginApprovalGate.Status.PENDING);
-        first.flushPending();
-        String legacyHash = firstBatch.get().get(0).sha256();
-
-        // Rewrite the store in the version 2 layout, which has no plugin identity column.
-        StringBuilder legacyStore = new StringBuilder("VERSION\t2\n");
-        for (String line : Files.readAllLines(approvalsFile)) {
-            if (line.startsWith("APPROVAL\t")) {
-                String[] parts = line.split("\t", -1);
-                legacyStore.append(String.join("\t", List.of(parts).subList(0, 8))).append('\n');
-            }
-        }
-        Files.writeString(approvalsFile, legacyStore.toString());
+        String legacyHash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(Files.readAllBytes(legacyJar)));
+        Files.createDirectories(configRoot);
+        // A fixed v2 row must remain independent of the current writer and its plugin-identity column.
+        Files.writeString(approvalsFile, "VERSION\t2\n" + String.join("\t",
+                "APPROVAL", legacyHash, "true", "1", "bGVnYWN5LW1vZA==", "bW9k", "VGVzdCBNb2Q=", "") + "\n");
 
         ZomboidPluginApprovalGate legacy = service(Environment.CLIENT, "deny-new", null);
         assertThat(legacy.evaluate(archive(legacyJar, "legacy-mod"), metadata("legacy-plugin")))
@@ -498,7 +516,7 @@ class ZomboidPluginApprovalGateTest {
                 "prompt",
                 pending -> new ZomboidApprovalResponse(
                         false,
-                        List.of(new ZomboidApprovalDecision("deadbeef", true))
+                        List.of(new ZomboidApprovalDecision("f".repeat(64), true))
                 )
         );
 
@@ -508,21 +526,49 @@ class ZomboidPluginApprovalGateTest {
         assertThat(service.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.PENDING);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("Should reject a mixed response atomically before remembering any valid decision")
+    void shouldRejectEntireInvalidDecisionBatch(boolean duplicate) {
+        var knownHash = new AtomicReference<String>();
+        ZomboidPluginApprovalGate gate = service(Environment.CLIENT, "prompt", pending -> {
+            String hash = pending.getFirst().sha256();
+            knownHash.set(hash);
+            return new ZomboidApprovalResponse(true, List.of(
+                    new ZomboidApprovalDecision(hash, true),
+                    new ZomboidApprovalDecision(duplicate ? hash : "f".repeat(64), false)));
+        });
+        assertThat(gate.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.PENDING);
+
+        gate.flushPending();
+
+        assertThat(knownHash.get()).matches("[0-9a-f]{64}").isNotEqualTo("f".repeat(64));
+        assertThat(gate.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.PENDING);
+        assertThat(approvalsFile).doesNotExist();
+        ZomboidPluginApprovalGate reloaded = service(Environment.CLIENT, "deny-new", null);
+        assertThat(reloaded.evaluate(archive(), metadata(), knownHash.get())).isEqualTo(PluginApprovalGate.Status.DENIED);
+        assertThat(reloaded.evaluate(archive(), metadata(), "f".repeat(64))).isEqualTo(PluginApprovalGate.Status.DENIED);
+    }
+
     @Test
     @DisplayName("Should fail closed when the frontend throws")
     void shouldFailClosedWhenFrontendThrows() {
+        var calls = new AtomicInteger();
         ZomboidPluginApprovalGate service = service(
                 Environment.CLIENT,
                 "prompt",
                 pending -> {
+                    calls.incrementAndGet();
                     throw new IOException("frontend failed");
                 }
         );
 
         assertThat(service.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.PENDING);
         service.flushPending();
-
         assertThat(service.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.PENDING);
+        service.flushPending();
+        assertThat(calls).hasValue(1);
+        assertThat(approvalsFile).doesNotExist();
     }
 
     @Test

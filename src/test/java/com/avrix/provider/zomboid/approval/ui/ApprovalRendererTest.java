@@ -7,11 +7,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.swing.JLabel;
 import javax.swing.JTable;
-import javax.swing.SwingUtilities;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.List;
 
+import static com.avrix.provider.zomboid.approval.ui.ApprovalUiTestSupport.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -29,7 +29,7 @@ public class ApprovalRendererTest {
     @ValueSource(strings = {"<html><b>Trusted author</b></html>",
             "<html><img src='http://127.0.0.1:1/unapproved'>Author</html>", "Author & contributors"})
     public void shouldRenderMetadataAsPlainText(String text) throws Exception {
-        SwingUtilities.invokeAndWait(() -> {
+        onEdt(() -> {
             var table = new JTable(1, 4);
             table.setDefaultRenderer(Object.class, new ApprovalCellRenderer());
             var renderer = table.getCellRenderer(0, ApprovalColumns.AUTHOR);
@@ -74,7 +74,7 @@ public class ApprovalRendererTest {
                 List.of()
         );
 
-        SwingUtilities.invokeAndWait(() -> {
+        onEdt(() -> {
             var table = new JTable(1, 4);
             table.setDefaultRenderer(Object.class, new ApprovalCellRenderer());
             var renderer = table.getCellRenderer(0, ApprovalColumns.AUTHOR);

@@ -3,6 +3,7 @@ package com.avrix.provider.zomboid.approval.ui;
 import com.avrix.provider.zomboid.approval.ApprovalMessage;
 import com.avrix.provider.zomboid.approval.ApprovalMessages;
 
+import javax.swing.JLabel;
 import java.awt.FontMetrics;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -76,7 +77,7 @@ public final class ApprovalFormatting {
     }
 
     /**
-     * Wraps text in a fixed-width HTML body so {@link javax.swing.JLabel} can render multiple lines.
+     * Wraps text in a fixed-width HTML body so {@link JLabel} can render multiple lines.
      *
      * @param value source text
      * @param width available width in pixels
