@@ -3,6 +3,7 @@ import org.apache.tools.ant.filters.ReplaceTokens
 
 plugins {
     id 'java-library'
+    id 'maven-publish'
     id 'checkstyle'
     id 'com.gradleup.shadow' version '9.6.1'
 }
@@ -181,6 +182,16 @@ tasks.named('sourcesJar', Jar) {
     archiveClassifier.set('sources')
     destinationDirectory.set(file(customBuildPath))
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            // The shaded JAR already contains runtime dependencies, so the POM must not declare them again.
+            artifact tasks.named('shadowJar')
+            artifact tasks.named('sourcesJar')
+        }
+    }
 }
 
 tasks.named('jar') {

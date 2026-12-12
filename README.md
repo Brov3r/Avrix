@@ -76,6 +76,42 @@ java -jar ./Avrix-Loader-x.x.x.jar -nosteam
 > **Raw Game Logs:** Pass the `--no-redirect-log` flag to disable Avrix stream interception and restore default Project
 > Zomboid console output: ``java -jar ./Avrix-Loader-x.x.x.jar --no-redirect-log``
 
+## 🔌 Plugin Development
+
+Use **Java 25** for your Avrix plugin project and add Avrix as a compile-only dependency.
+Replace `vX.Y.Z` below with a tag from [Releases](https://github.com/Brov3r/Avrix/releases) whose source
+includes JitPack support, keeping the leading `v`. Earlier tags may not support JitPack.
+JitPack builds the selected tag on the first request, so initial dependency resolution may take longer.
+
+**Groovy DSL** (`build.gradle`):
+
+```groovy
+repositories {
+    mavenCentral()
+    maven { url = uri('https://jitpack.io') }
+}
+
+dependencies {
+    compileOnly 'com.github.Brov3r:Avrix:vX.Y.Z'
+}
+```
+
+**Kotlin DSL** (`build.gradle.kts`):
+
+```kotlin
+repositories {
+    mavenCentral()
+    maven { url = uri("https://jitpack.io") }
+}
+
+dependencies {
+    compileOnly("com.github.Brov3r:Avrix:vX.Y.Z")
+}
+```
+
+The Avrix loader is provided at runtime when the game is launched through Avrix.
+Do not bundle or shade it into your plugin JAR.
+
 ## 🧪 Running from an IDE
 
 For local development, Gradle provides two run configurations:

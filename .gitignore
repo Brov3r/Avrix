@@ -4,7 +4,18 @@
 build/
 !**/src/**/build/
 
-# Runtime (рабочие папки в корне)
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Runtime
 /logs/
 /plugins/
 *.log
