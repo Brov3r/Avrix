@@ -45,6 +45,12 @@ class ZomboidVersionResolverTest {
     @DisplayName("Should return a fallback raw version when game classes are unavailable")
     void shouldReturnFallbackRawVersion() {
         ClassLoader emptyLoader = new ClassLoader(null) {
+            /**
+             * Hides game class resources from the fallback scenario.
+             *
+             * @param name resource requested by the resolver
+             * @return always null
+             */
             @Override
             public InputStream getResourceAsStream(String name) {
                 return null;
@@ -110,6 +116,13 @@ class ZomboidVersionResolverTest {
         Path archive = VersionJarFixture.createGameArchive(tempDir, 42, 21, "", 0, "4a0e9546ec");
 
         try (URLClassLoader loader = new URLClassLoader(new URL[]{archive.toUri().toURL()}, null) {
+            /**
+             * Rejects class loading while allowing archive resources to be inspected.
+             *
+             * @param name binary class name requested by the resolver
+             * @return no result because class loading is forbidden
+             * @throws ClassNotFoundException always
+             */
             @Override
             public Class<?> loadClass(String name) throws ClassNotFoundException {
                 throw new ClassNotFoundException("Game class must not be loaded: " + name);

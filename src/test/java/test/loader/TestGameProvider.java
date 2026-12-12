@@ -68,7 +68,11 @@ public class TestGameProvider implements GameProvider {
         lastLaunchArgs = new String[0];
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Records successful initialization unless failure simulation is enabled.
+     *
+     * @throws IllegalStateException if {@link #failInit} is enabled
+     */
     @Override
     public void init() {
         if (failInit) {
@@ -77,85 +81,138 @@ public class TestGameProvider implements GameProvider {
         initCalls++;
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Records a launch invocation and captures a defensive copy of its arguments.
+     *
+     * @param args launch arguments, or {@code null} for an empty argument list
+     */
     @Override
     public void launch(String[] args) {
         launchCalls++;
         lastLaunchArgs = (args == null) ? new String[0] : args.clone();
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Returns a defensive copy of the last captured launch arguments.
+     *
+     * @return arguments from the most recent launch
+     */
     @Override
     public String[] getLaunchArgs() {
         return lastLaunchArgs.clone();
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Returns the fixture game's display name.
+     *
+     * @return {@code Test Game}
+     */
     @Override
     public String getName() {
         return "Test Game";
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Returns the identifier used for service discovery.
+     *
+     * @return {@link #ID}
+     */
     @Override
     public String getId() {
         return ID;
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Returns the fixture game's authors.
+     *
+     * @return a list containing {@code Test Author}
+     */
     @Override
     public List<String> getAuthors() {
         return List.of("Test Author");
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Returns the fixture game's license.
+     *
+     * @return {@code MIT}
+     */
     @Override
     public String getLicense() {
         return "MIT";
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Returns the fixture game's contact information.
+     *
+     * @return a list containing the test contact URL
+     */
     @Override
     public List<String> getContacts() {
         return List.of("https://example.test/avrix");
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Returns the fixture game's normalized version.
+     *
+     * @return {@code 1.0.0}
+     */
     @Override
     public String getNormalizedVersion() {
         return "1.0.0";
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Returns the fixture game's raw version.
+     *
+     * @return {@code 1.0.0}
+     */
     @Override
     public String getRawVersion() {
         return "1.0.0";
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Returns the configured game root for relative path resolution.
+     *
+     * @return the current {@link #launchDirectory}
+     */
     @Override
     public Path getLaunchDirectory() {
         return launchDirectory;
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Returns the fixture game's entrypoint name without loading it.
+     *
+     * @return {@code test.loader.TestGame}
+     */
     @Override
     public String getEntrypoint() {
         return "test.loader.TestGame";
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Returns the configured execution environment.
+     *
+     * @return the current {@link #environment}
+     */
     @Override
     public Environment getEnvironment() {
         return environment;
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Records a redirection request without replacing system streams.
+     */
     @Override
     public void redirectSystemStreamsToLogger() {
         redirectCalls++;
     }
 
+    /**
+     * Records a close request without releasing external resources.
+     */
     @Override
     public void close() {
         closeCalls++;

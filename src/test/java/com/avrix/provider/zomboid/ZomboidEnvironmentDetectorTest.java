@@ -2,9 +2,12 @@ package com.avrix.provider.zomboid;
 
 import com.avrix.core.Environment;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,12 +19,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Unit tests for {@link ZomboidEnvironmentDetector}.
  */
 @DisplayName("ZomboidEnvironmentDetector Tests")
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ZomboidEnvironmentDetectorTest {
 
     @TempDir
     Path tempDir;
 
     private String previousEnvironment;
+
+    @BeforeEach
+    void isolateEnvironment() {
+        previousEnvironment = System.getProperty("avrix.environment");
+        // A nonblank ignored value bypasses external AVRIX_ENVIRONMENT without selecting either topology.
+        System.setProperty("avrix.environment", "test-detect-from-fixture");
+    }
 
     @AfterEach
     void tearDown() {
@@ -129,8 +140,8 @@ class ZomboidEnvironmentDetectorTest {
     @Test
     @DisplayName("Should honor an explicit environment override")
     void shouldHonorExplicitEnvironmentOverride() throws Exception {
-        previousEnvironment = System.getProperty("avrix.environment");
         System.setProperty("avrix.environment", "server");
+        Files.createFile(tempDir.resolve("ProjectZomboid64.exe"));
 
         Environment environment = new ZomboidEnvironmentDetector().detect(tempDir);
 

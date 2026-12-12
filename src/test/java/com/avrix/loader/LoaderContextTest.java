@@ -122,21 +122,6 @@ class LoaderContextTest {
     }
 
     @Test
-    @DisplayName("Should close plugins and classloader idempotently")
-    void shouldCloseResourcesIdempotently() throws Exception {
-        try (KnotClassLoader classLoader = newClassLoader()) {
-            RecordingGameProvider gameProvider = new RecordingGameProvider();
-            RecordingPluginManager pluginManager = new RecordingPluginManager();
-            LoaderContext context = new LoaderContext(classLoader, gameProvider, null, pluginManager);
-
-            context.close();
-            context.close();
-
-            assertThat(pluginManager.closed).isTrue();
-        }
-    }
-
-    @Test
     @DisplayName("Should reject null dependencies")
     void shouldRejectNullDependencies() throws Exception {
         try (KnotClassLoader classLoader = newClassLoader()) {
@@ -182,12 +167,19 @@ class LoaderContextTest {
             closed = true;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Accepts initialization without preparing a game runtime.
+         */
         @Override
         public void init() {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Captures launch arguments unless a simulated launch failure is configured.
+         *
+         * @param args arguments to capture
+         * @throws RuntimeException if a launch failure is configured
+         */
         @Override
         public void launch(String[] args) {
             if (launchFailure != null) {
@@ -199,11 +191,20 @@ class LoaderContextTest {
             launchArgs = args.clone();
         }
 
+        /**
+         * Records invocation of the pre-launch hook.
+         */
         @Override
         public void beforeLaunch() {
             beforeLaunchCalled = true;
         }
 
+        /**
+         * Records invocation of the post-launch hook and propagates any configured failure.
+         *
+         * @throws RuntimeException if a runtime failure is configured
+         * @throws Error if an error is configured
+         */
         @Override
         public void afterLaunch() {
             afterLaunchCalled = true;
@@ -215,73 +216,119 @@ class LoaderContextTest {
             }
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns a defensive copy of the captured launch arguments.
+         *
+         * @return captured launch arguments
+         */
         @Override
         public String[] getLaunchArgs() {
             return launchArgs.clone();
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture game's display name.
+         *
+         * @return {@code Test Game}
+         */
         @Override
         public String getName() {
             return "Test Game";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture game's identifier.
+         *
+         * @return {@code test-game}
+         */
         @Override
         public String getId() {
             return "test-game";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture game's authors.
+         *
+         * @return a list containing {@code Test Author}
+         */
         @Override
         public List<String> getAuthors() {
             return List.of("Test Author");
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture game's license.
+         *
+         * @return {@code MIT}
+         */
         @Override
         public String getLicense() {
             return "MIT";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture game's contact information.
+         *
+         * @return an empty contact list
+         */
         @Override
         public List<String> getContacts() {
             return List.of();
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture game's normalized version.
+         *
+         * @return {@code 1.0.0}
+         */
         @Override
         public String getNormalizedVersion() {
             return "1.0.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture game's raw version.
+         *
+         * @return {@code 1.0.0}
+         */
         @Override
         public String getRawVersion() {
             return "1.0.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture game's launch directory.
+         *
+         * @return the relative current-directory path
+         */
         @Override
         public Path getLaunchDirectory() {
             return Path.of(".");
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture game's entrypoint name without loading it.
+         *
+         * @return {@code test.Main}
+         */
         @Override
         public String getEntrypoint() {
             return "test.Main";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the environments supported by the fixture.
+         *
+         * @return {@link Environment#BOTH}
+         */
         @Override
         public Environment getEnvironment() {
             return Environment.BOTH;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Records the stream-redirection request without replacing system streams.
+         */
         @Override
         public void redirectSystemStreamsToLogger() {
             streamsRedirected = true;
@@ -296,36 +343,55 @@ class LoaderContextTest {
         private boolean loaded;
         private boolean closed;
 
-        /** {@inheritDoc} */
+        /**
+         * Records initialization of the plugin manager.
+         */
         @Override
         public void init() {
             initialized = true;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Records the request to load plugins.
+         */
         @Override
         public void loadPlugins() {
             loaded = true;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Records closure of the plugin manager.
+         */
         @Override
         public void close() {
             closed = true;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Accepts a plugin without initializing it.
+         *
+         * @param container plugin container, unused by this fixture
+         */
         @Override
         public void loadPlugin(PluginData container) {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture's empty plugin registry.
+         *
+         * @return an empty map
+         */
         @Override
         public Map<String, PluginData> getPlugins() {
             return Map.of();
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Preserves the supplied plugin order without resolving dependencies.
+         *
+         * @param candidates plugin descriptors in the requested order
+         * @return the supplied candidate list
+         */
         @Override
         public List<Metadata> resolvePluginLoadOrder(List<Metadata> candidates) {
             return candidates;

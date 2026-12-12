@@ -59,7 +59,11 @@ public final class LoaderProperties {
         Objects.requireNonNull(stream, "InputStream cannot be null");
 
         Properties properties = new Properties();
-        properties.load(new InputStreamReader(stream, StandardCharsets.UTF_8));
+        try {
+            properties.load(new InputStreamReader(stream, StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Failed to parse loader properties", e);
+        }
         return properties;
     }
 }

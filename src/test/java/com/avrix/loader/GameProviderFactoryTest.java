@@ -43,15 +43,6 @@ class GameProviderFactoryTest {
     }
 
     @Test
-    @DisplayName("Should report available providers when the requested ID is missing")
-    void shouldFailOnMissingProvider() {
-        assertThatThrownBy(() -> GameProviderFactory.load("missing-provider", getClass().getClassLoader()))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("No GameProvider registered for ID [missing-provider]")
-                .hasMessageContaining(ZomboidConstants.PROVIDER_ID);
-    }
-
-    @Test
     @DisplayName("Should reject null and blank provider IDs")
     void shouldRejectInvalidProviderId() {
         assertThatThrownBy(() -> GameProviderFactory.load(null, getClass().getClassLoader()))

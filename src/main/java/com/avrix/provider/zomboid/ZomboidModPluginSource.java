@@ -44,7 +44,6 @@ public final class ZomboidModPluginSource implements PluginSource {
     private static final String SERVER_FOLDER = "Server";
     private static final String COMMON_DIRECTORY = "common";
     private static final String VERSION_DIRECTORY_PATTERN = "42*";
-    private static final String JAR_SEPARATOR_PATTERN = "[;,]";
     private static final Pattern WORKSHOP_ITEM_PATTERN =
             Pattern.compile("/content/" + ZomboidConstants.WORKSHOP_APP_ID + "/(\\d+)/");
     private static final Pattern WINDOWS_DRIVE_PATH_PATTERN = Pattern.compile("^[A-Za-z]:");
@@ -62,6 +61,7 @@ public final class ZomboidModPluginSource implements PluginSource {
      * @param gameRoot    Project Zomboid installation root
      * @param environment active runtime environment
      * @param serverName  dedicated-server name, or {@code null} to use the default
+     * @throws NullPointerException if {@code gameRoot} is null
      */
     public ZomboidModPluginSource(Path gameRoot, Environment environment, String serverName) {
         this(gameRoot, Path.of(System.getProperty("user.home", ".")), environment, serverName, null, false);
@@ -74,6 +74,7 @@ public final class ZomboidModPluginSource implements PluginSource {
      * @param userHome    user home directory containing the {@code Zomboid} folder
      * @param environment active runtime environment
      * @param serverName  dedicated-server name, or {@code null} to use the default
+     * @throws NullPointerException if {@code gameRoot} or {@code userHome} is null
      */
     public ZomboidModPluginSource(Path gameRoot, Path userHome, Environment environment, String serverName) {
         this(gameRoot, userHome, environment, serverName, null, false);
@@ -87,6 +88,7 @@ public final class ZomboidModPluginSource implements PluginSource {
      * @param serverName  dedicated-server name, or {@code null} to use the default
      * @param gameVersion normalized game version, or {@code null} when unknown
      * @param strict      whether discovery errors should abort startup
+     * @throws NullPointerException if {@code gameRoot} is null
      */
     public ZomboidModPluginSource(
             Path gameRoot,
@@ -107,6 +109,7 @@ public final class ZomboidModPluginSource implements PluginSource {
      * @param serverName  dedicated-server name, or {@code null} to use the default
      * @param gameVersion normalized game version, or {@code null} when unknown
      * @param strict      whether discovery errors should abort startup
+     * @throws NullPointerException if {@code gameRoot} or {@code userHome} is null
      */
     public ZomboidModPluginSource(
             Path gameRoot,
@@ -216,126 +219,13 @@ public final class ZomboidModPluginSource implements PluginSource {
             Path serverConfig = cacheRoot
                     .resolve(SERVER_FOLDER)
                     .resolve(serverName + ".ini");
-            return readServerActiveMods(serverConfig, errors);
+            return ModConfigurationReader.readServerActiveMods(serverConfig, errors);
         }
 
         Path clientConfig = cacheRoot
                 .resolve(MODS_FOLDER)
                 .resolve(ZomboidConstants.ACTIVE_MODS_FILE_NAME);
-        return readClientActiveMods(clientConfig, errors);
-    }
-
-    private static Set<String> readClientActiveMods(Path file, Set<String> errors) {
-        if (Files.notExists(file)) {
-            LOGGER.debug("Active client mod list not found: [{}]", file);
-            return Set.of();
-        }
-
-        Set<String> activeMods = new HashSet<>();
-        boolean inModsBlock = false;
-
-        try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            String line;
-            boolean firstLine = true;
-
-            while ((line = reader.readLine()) != null) {
-                if (firstLine) {
-                    line = stripBom(line);
-                    firstLine = false;
-                }
-
-                String trimmed = line.trim();
-                if (trimmed.isEmpty() || trimmed.startsWith("#")) {
-                    continue;
-                }
-
-                if (!inModsBlock) {
-                    if (startsWithIgnoreCase(trimmed, "mods")) {
-                        char next = trimmed.length() > 4 ? trimmed.charAt(4) : ' ';
-                        if (Character.isWhitespace(next) || next == '{') {
-                            inModsBlock = true;
-                        }
-                    }
-                    continue;
-                }
-
-                if (trimmed.startsWith("}")) {
-                    inModsBlock = false;
-                    continue;
-                }
-
-                int separator = trimmed.indexOf('=');
-                if (separator < 0) {
-                    continue;
-                }
-
-                String key = trimmed.substring(0, separator).trim();
-                if (!key.equalsIgnoreCase("mod")) {
-                    continue;
-                }
-
-                String modId = stripTrailingComma(trimmed.substring(separator + 1));
-                if (!modId.isEmpty()) {
-                    activeMods.add(modId.toLowerCase(Locale.ROOT));
-                }
-            }
-        } catch (IOException e) {
-            errors.add("Failed to read active client mod list [" + file + "]: " + e.getMessage());
-            LOGGER.warn("Failed to read active client mod list [{}]", file, e);
-            return Set.of();
-        }
-
-        return activeMods;
-    }
-
-    private static Set<String> readServerActiveMods(Path file, Set<String> errors) {
-        if (Files.notExists(file)) {
-            LOGGER.debug("Dedicated-server configuration not found: [{}]", file);
-            return Set.of();
-        }
-
-        Set<String> activeMods = new HashSet<>();
-
-        try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            String line;
-            boolean firstLine = true;
-
-            while ((line = reader.readLine()) != null) {
-                if (firstLine) {
-                    line = stripBom(line);
-                    firstLine = false;
-                }
-
-                String trimmed = line.trim();
-                if (trimmed.isEmpty() || trimmed.startsWith("#")) {
-                    continue;
-                }
-
-                int separator = trimmed.indexOf('=');
-                if (separator < 0) {
-                    continue;
-                }
-
-                String key = trimmed.substring(0, separator).trim();
-                if (!key.equalsIgnoreCase("Mods")) {
-                    continue;
-                }
-
-                for (String entry : trimmed.substring(separator + 1).split(JAR_SEPARATOR_PATTERN)) {
-                    String modId = entry.trim();
-                    if (!modId.isEmpty()) {
-                        activeMods.add(modId.toLowerCase(Locale.ROOT));
-                    }
-                }
-                break;
-            }
-        } catch (IOException e) {
-            errors.add("Failed to read dedicated-server configuration [" + file + "]: " + e.getMessage());
-            LOGGER.warn("Failed to read dedicated-server configuration [{}]", file, e);
-            return Set.of();
-        }
-
-        return activeMods;
+        return ModConfigurationReader.readClientActiveMods(clientConfig, errors);
     }
 
     private void scanSteamWorkshop(
@@ -453,10 +343,12 @@ public final class ZomboidModPluginSource implements PluginSource {
 
         ModInfo selectedInfo = selectedDirectory == null
                 ? null
-                : parseModInfo(selectedDirectory.resolve("mod.info"), selectedDirectory, modErrors);
+                : ModConfigurationReader.parseModInfo(
+                        selectedDirectory.resolve("mod.info"), selectedDirectory, modErrors);
 
         ModInfo commonInfo = Files.isDirectory(commonDirectory)
-                ? parseModInfo(commonDirectory.resolve("mod.info"), commonDirectory, modErrors)
+                ? ModConfigurationReader.parseModInfo(
+                        commonDirectory.resolve("mod.info"), commonDirectory, modErrors)
                 : null;
 
         String modId = firstNonBlank(
@@ -600,72 +492,6 @@ public final class ZomboidModPluginSource implements PluginSource {
         }
 
         return List.of(selected.directory());
-    }
-
-    private static ModInfo parseModInfo(Path modInfo, Path baseDirectory, Set<String> errors) {
-        if (Files.notExists(modInfo)) {
-            return null;
-        }
-
-        if (!Files.isRegularFile(modInfo)) {
-            errors.add("Failed to read mod.info [" + modInfo + "]: not a regular file");
-            return null;
-        }
-
-        String id = null;
-        String name = null;
-        String author = null;
-        List<JarEntry> jarEntries = new ArrayList<>();
-
-        try (BufferedReader reader = Files.newBufferedReader(modInfo, StandardCharsets.UTF_8)) {
-            String line;
-            boolean firstLine = true;
-
-            while ((line = reader.readLine()) != null) {
-                if (firstLine) {
-                    line = stripBom(line);
-                    firstLine = false;
-                }
-
-                int separator = line.indexOf('=');
-                if (separator < 0) {
-                    continue;
-                }
-
-                String key = line.substring(0, separator).trim();
-                String value = unquote(line.substring(separator + 1).trim());
-
-                if (key.equalsIgnoreCase("id")) {
-                    if (id == null || id.isBlank()) {
-                        id = value;
-                    }
-                } else if (key.equalsIgnoreCase("name")) {
-                    if (name == null || name.isBlank()) {
-                        name = DisplayText.sanitizeSingleLine(value);
-                    }
-                } else if (key.equalsIgnoreCase("author") || key.equalsIgnoreCase("authors")) {
-                    if (author == null || author.isBlank()) {
-                        author = DisplayText.sanitizeSingleLine(value);
-                    }
-                } else if (key.equalsIgnoreCase(ZomboidConstants.JAR_PLUGINS_KEY)) {
-                    for (String entry : value.split(JAR_SEPARATOR_PATTERN)) {
-                        String jarPath = entry.trim();
-                        if (!jarPath.isEmpty()) {
-                            jarEntries.add(new JarEntry(jarPath, baseDirectory));
-                        }
-                    }
-                }
-            }
-        } catch (IOException e) {
-            if (e instanceof NoSuchFileException) {
-                LOGGER.debug("mod.info disappeared before it could be read [{}]", modInfo, e);
-            } else {
-                errors.add("Failed to read mod.info [" + modInfo + "]: " + e.getMessage());
-            }
-            return null;
-        }
-
-        return new ModInfo(id, name, author, List.copyOf(jarEntries));
     }
 
     private static int addJarCandidates(
@@ -843,30 +669,220 @@ public final class ZomboidModPluginSource implements PluginSource {
         return "";
     }
 
-    private static String stripTrailingComma(String value) {
-        int comma = value.indexOf(',');
-        if (comma >= 0) {
-            value = value.substring(0, comma);
-        }
-        return value.trim();
-    }
+    /**
+     * Reads active-mod configuration and mod.info without selecting discovery layers or resolving archive paths.
+     * Errors remain in the caller's collection so orchestration can defer mod-local diagnostics until activation.
+     */
+    private static final class ModConfigurationReader {
+        private static final String JAR_SEPARATOR_PATTERN = "[;,]";
 
-    private static String unquote(String value) {
-        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
-            return value.substring(1, value.length() - 1);
+        private ModConfigurationReader() {
         }
-        return value;
-    }
 
-    private static String stripBom(String value) {
-        if (!value.isEmpty() && value.charAt(0) == '\uFEFF') {
-            return value.substring(1);
+        private static Set<String> readClientActiveMods(Path file, Set<String> errors) {
+            if (Files.notExists(file)) {
+                LOGGER.debug("Active client mod list not found: [{}]", file);
+                return Set.of();
+            }
+
+            Set<String> activeMods = new HashSet<>();
+            boolean inModsBlock = false;
+
+            try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                String line;
+                boolean firstLine = true;
+
+                while ((line = reader.readLine()) != null) {
+                    if (firstLine) {
+                        line = stripBom(line);
+                        firstLine = false;
+                    }
+
+                    String trimmed = line.trim();
+                    if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                        continue;
+                    }
+
+                    if (!inModsBlock) {
+                        if (startsWithIgnoreCase(trimmed, "mods")) {
+                            char next = trimmed.length() > 4 ? trimmed.charAt(4) : ' ';
+                            if (Character.isWhitespace(next) || next == '{') {
+                                inModsBlock = true;
+                            }
+                        }
+                        continue;
+                    }
+
+                    if (trimmed.startsWith("}")) {
+                        inModsBlock = false;
+                        continue;
+                    }
+
+                    int separator = trimmed.indexOf('=');
+                    if (separator < 0) {
+                        continue;
+                    }
+
+                    String key = trimmed.substring(0, separator).trim();
+                    if (!key.equalsIgnoreCase("mod")) {
+                        continue;
+                    }
+
+                    String modId = stripTrailingComma(trimmed.substring(separator + 1));
+                    if (!modId.isEmpty()) {
+                        activeMods.add(modId.toLowerCase(Locale.ROOT));
+                    }
+                }
+            } catch (IOException e) {
+                errors.add("Failed to read active client mod list [" + file + "]: " + e.getMessage());
+                LOGGER.warn("Failed to read active client mod list [{}]", file, e);
+                return Set.of();
+            }
+
+            return activeMods;
         }
-        return value;
-    }
 
-    private static boolean startsWithIgnoreCase(String value, String prefix) {
-        return value.regionMatches(true, 0, prefix, 0, prefix.length());
+        private static Set<String> readServerActiveMods(Path file, Set<String> errors) {
+            if (Files.notExists(file)) {
+                LOGGER.debug("Dedicated-server configuration not found: [{}]", file);
+                return Set.of();
+            }
+
+            Set<String> activeMods = new HashSet<>();
+
+            try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                String line;
+                boolean firstLine = true;
+
+                while ((line = reader.readLine()) != null) {
+                    if (firstLine) {
+                        line = stripBom(line);
+                        firstLine = false;
+                    }
+
+                    String trimmed = line.trim();
+                    if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                        continue;
+                    }
+
+                    int separator = trimmed.indexOf('=');
+                    if (separator < 0) {
+                        continue;
+                    }
+
+                    String key = trimmed.substring(0, separator).trim();
+                    if (!key.equalsIgnoreCase("Mods")) {
+                        continue;
+                    }
+
+                    for (String entry : trimmed.substring(separator + 1).split(JAR_SEPARATOR_PATTERN)) {
+                        String modId = entry.trim();
+                        if (!modId.isEmpty()) {
+                            activeMods.add(modId.toLowerCase(Locale.ROOT));
+                        }
+                    }
+                    break;
+                }
+            } catch (IOException e) {
+                errors.add("Failed to read dedicated-server configuration [" + file + "]: " + e.getMessage());
+                LOGGER.warn("Failed to read dedicated-server configuration [{}]", file, e);
+                return Set.of();
+            }
+
+            return activeMods;
+        }
+
+        private static ModInfo parseModInfo(Path modInfo, Path baseDirectory, Set<String> errors) {
+            if (Files.notExists(modInfo)) {
+                return null;
+            }
+
+            if (!Files.isRegularFile(modInfo)) {
+                errors.add("Failed to read mod.info [" + modInfo + "]: not a regular file");
+                return null;
+            }
+
+            String id = null;
+            String name = null;
+            String author = null;
+            List<JarEntry> jarEntries = new ArrayList<>();
+
+            try (BufferedReader reader = Files.newBufferedReader(modInfo, StandardCharsets.UTF_8)) {
+                String line;
+                boolean firstLine = true;
+
+                while ((line = reader.readLine()) != null) {
+                    if (firstLine) {
+                        line = stripBom(line);
+                        firstLine = false;
+                    }
+
+                    int separator = line.indexOf('=');
+                    if (separator < 0) {
+                        continue;
+                    }
+
+                    String key = line.substring(0, separator).trim();
+                    String value = unquote(line.substring(separator + 1).trim());
+
+                    if (key.equalsIgnoreCase("id")) {
+                        if (id == null || id.isBlank()) {
+                            id = value;
+                        }
+                    } else if (key.equalsIgnoreCase("name")) {
+                        if (name == null || name.isBlank()) {
+                            name = DisplayText.sanitizeSingleLine(value);
+                        }
+                    } else if (key.equalsIgnoreCase("author") || key.equalsIgnoreCase("authors")) {
+                        if (author == null || author.isBlank()) {
+                            author = DisplayText.sanitizeSingleLine(value);
+                        }
+                    } else if (key.equalsIgnoreCase(ZomboidConstants.JAR_PLUGINS_KEY)) {
+                        for (String entry : value.split(JAR_SEPARATOR_PATTERN)) {
+                            String jarPath = entry.trim();
+                            if (!jarPath.isEmpty()) {
+                                jarEntries.add(new JarEntry(jarPath, baseDirectory));
+                            }
+                        }
+                    }
+                }
+            } catch (IOException e) {
+                if (e instanceof NoSuchFileException) {
+                    LOGGER.debug("mod.info disappeared before it could be read [{}]", modInfo, e);
+                } else {
+                    errors.add("Failed to read mod.info [" + modInfo + "]: " + e.getMessage());
+                }
+                return null;
+            }
+
+            return new ModInfo(id, name, author, List.copyOf(jarEntries));
+        }
+
+        private static String stripTrailingComma(String value) {
+            int comma = value.indexOf(',');
+            if (comma >= 0) {
+                value = value.substring(0, comma);
+            }
+            return value.trim();
+        }
+
+        private static String unquote(String value) {
+            if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+                return value.substring(1, value.length() - 1);
+            }
+            return value;
+        }
+
+        private static String stripBom(String value) {
+            if (!value.isEmpty() && value.charAt(0) == '\uFEFF') {
+                return value.substring(1);
+            }
+            return value;
+        }
+
+        private static boolean startsWithIgnoreCase(String value, String prefix) {
+            return value.regionMatches(true, 0, prefix, 0, prefix.length());
+        }
     }
 
     private record VersionedDirectory(Path directory, Version version) {

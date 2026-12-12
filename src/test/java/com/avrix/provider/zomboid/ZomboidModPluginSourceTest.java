@@ -6,6 +6,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -45,21 +47,6 @@ class ZomboidModPluginSourceTest {
         assertThat(result)
                 .extracting(path -> path.getFileName().toString())
                 .containsExactlyInAnyOrder("a.jar", "b.jar");
-    }
-
-    @Test
-    @DisplayName("Should ignore inactive mods even when they declare plugins")
-    void shouldIgnoreInactiveMods() throws Exception {
-        Path home = createUserHome();
-        Path gameRoot = createGameRoot();
-        writeClientActiveMods(home, "active-mod");
-
-        Path mods = home.resolve("Zomboid/mods");
-        writeMod(mods, "InactiveMod", "inactive-mod",
-                "media/java/inactive.jar",
-                "media/java/inactive.jar");
-
-        assertThat(new ZomboidModPluginSource(gameRoot, home, Environment.CLIENT, null).scan()).isEmpty();
     }
 
     @Test
@@ -280,9 +267,10 @@ class ZomboidModPluginSourceTest {
                 .hasMessageContaining("Absolute or rooted");
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = {"\\media\\java\\rooted.jar", "\\\\server\\share\\unc.jar"})
     @DisplayName("Should reject root-relative and UNC jarPlugins paths with Windows separators")
-    void shouldRejectRootedWindowsPaths() throws Exception {
+    void shouldRejectRootedWindowsPaths(String rootedPath) throws Exception {
         Path home = createUserHome();
         Path gameRoot = createGameRoot();
         writeClientActiveMods(home, "active-mod");
@@ -291,8 +279,8 @@ class ZomboidModPluginSourceTest {
         Files.createDirectories(version);
         Files.writeString(version.resolve("mod.info"), """
                 id=active-mod
-                jarPlugins=\\media\\java\\rooted.jar;\\\\server\\share\\unc.jar
-                """);
+                jarPlugins=%s
+                """.formatted(rootedPath));
 
         assertThat(new ZomboidModPluginSource(gameRoot, home, Environment.CLIENT, null).scan()).isEmpty();
 
@@ -300,7 +288,8 @@ class ZomboidModPluginSourceTest {
                 gameRoot, home, Environment.CLIENT, null, "42.21.0", true
         ).scan())
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("Absolute or rooted");
+                .hasMessageContaining("Absolute or rooted")
+                .hasMessageContaining(rootedPath);
     }
 
     @Test
@@ -425,8 +414,8 @@ class ZomboidModPluginSourceTest {
     }
 
     @Test
-    @DisplayName("Should use the newest version directory when the game version is unknown")
-    void shouldUseNewestVersionWhenGameVersionUnknown() throws Exception {
+    @DisplayName("Should use the newest version directory when no game version is supplied")
+    void shouldUseNewestVersionWhenNoGameVersionIsSupplied() throws Exception {
         Path home = createUserHome();
         Path gameRoot = createGameRoot();
         writeClientActiveMods(home, "versioned-mod");

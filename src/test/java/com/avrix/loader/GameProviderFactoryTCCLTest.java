@@ -15,6 +15,8 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.Enumeration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -53,31 +55,21 @@ class GameProviderFactoryTCCLTest {
     }
 
     @Test
-    @DisplayName("Should discover both the test and default providers")
-    void shouldDiscoverBothRegisteredProviders() {
-        ClassLoader classLoader = getClass().getClassLoader();
-
-        GameProvider testProvider = GameProviderFactory.load(TestGameProvider.ID, classLoader);
-        GameProvider defaultProvider = GameProviderFactory.load(ZomboidConstants.PROVIDER_ID, classLoader);
-
-        assertThat(testProvider).isInstanceOf(TestGameProvider.class);
-        assertThat(defaultProvider.getId()).isEqualTo(ZomboidConstants.PROVIDER_ID);
-    }
-
-    @Test
     @DisplayName("Should load the provider through the current thread context class loader")
     void shouldLoadProviderThroughContextClassLoader() throws IOException {
-        originalContextClassLoader = Thread.currentThread().getContextClassLoader();
+        Path root = tempDir.resolve("context-only");
+        Path services = Files.createDirectories(root.resolve("META-INF").resolve("services"));
+        Files.writeString(services.resolve(GameProvider.class.getName()),
+                TestGameProvider.Duplicate.class.getName() + System.lineSeparator());
 
-        try (URLClassLoader contextClassLoader = new URLClassLoader(
-                new URL[0],
-                getClass().getClassLoader()
-        )) {
+        assertThat(GameProviderFactory.load(TestGameProvider.ID, GameProvider.class.getClassLoader()))
+                .isExactlyInstanceOf(TestGameProvider.class);
+        try (URLClassLoader contextClassLoader = serviceIsolatedClassLoader(root)) {
             Thread.currentThread().setContextClassLoader(contextClassLoader);
 
             GameProvider provider = GameProviderFactory.load(TestGameProvider.ID);
 
-            assertThat(provider).isInstanceOf(TestGameProvider.class);
+            assertThat(provider).isExactlyInstanceOf(TestGameProvider.Duplicate.class);
             assertThat(provider.getId()).isEqualTo(TestGameProvider.ID);
         }
     }
@@ -166,6 +158,12 @@ class GameProviderFactoryTCCLTest {
 
     private URLClassLoader serviceIsolatedClassLoader(Path root) throws IOException {
         ClassLoader parent = new ClassLoader(getClass().getClassLoader()) {
+            /**
+             * Hides inherited provider descriptors without hiding the shared provider API.
+             *
+             * @param name requested resource path
+             * @return the inherited resource unless it is a provider descriptor
+             */
             @Override
             public URL getResource(String name) {
                 if (serviceResourceName().equals(name)) {
@@ -174,10 +172,17 @@ class GameProviderFactoryTCCLTest {
                 return super.getResource(name);
             }
 
+            /**
+             * Excludes inherited providers so this fixture controls the complete provider list.
+             *
+             * @param name requested resource path
+             * @return inherited resources, or an empty descriptor enumeration
+             * @throws IOException if inherited resource enumeration fails
+             */
             @Override
-            public java.util.Enumeration<URL> getResources(String name) throws IOException {
+            public Enumeration<URL> getResources(String name) throws IOException {
                 if (serviceResourceName().equals(name)) {
-                    return java.util.Collections.emptyEnumeration();
+                    return Collections.emptyEnumeration();
                 }
                 return super.getResources(name);
             }

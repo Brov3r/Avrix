@@ -3,6 +3,7 @@ package com.avrix.api;
 import com.avrix.core.Environment;
 import com.avrix.core.KnotClassLoader;
 import com.avrix.core.Metadata;
+import com.avrix.plugins.Plugin;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -151,7 +152,7 @@ public interface GameProvider {
     }
 
     /**
-     * Returns the per-user directory used for loader configuration and persistent decisions.
+     * Returns the directory used for loader configuration and persistent decisions.
      * <p>
      * The default is {@code ~/.avrix}. Game providers may override this to keep configuration alongside the game or
      * server installation.
@@ -180,7 +181,7 @@ public interface GameProvider {
      * Synthesizes metadata describing this game provider.
      * <p>
      * In the resulting descriptor, {@link Metadata#entrypoint()} denotes the game's main class rather than a
-     * {@link com.avrix.plugins.Plugin} implementation.
+     * {@link Plugin} implementation.
      *
      * @return immutable metadata descriptor for the active game
      */

@@ -6,6 +6,9 @@ import com.avrix.provider.zomboid.approval.ZomboidConsoleApprovalFrontend;
 import com.avrix.provider.zomboid.approval.ZomboidSwingApprovalFrontend;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -13,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Verifies approval frontend selection without touching the real console or display.
  */
 @DisplayName("Approval frontend selection tests")
+@ResourceLock(value = Resources.SYSTEM_PROPERTIES, mode = ResourceAccessMode.READ)
 class ApprovalFrontendSelectionTest {
 
     @Test

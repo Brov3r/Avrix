@@ -7,12 +7,16 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
 import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -34,24 +38,32 @@ class ZomboidGameProviderEntrypointInitializationTest {
         ProcessBuilder builder = new ProcessBuilder(
                 javaExecutable().toString(),
                 "-Davrix.game.dir=" + gameRoot,
+                "-Davrix.environment=client",
+                "-Davrix.log.dir=" + tempDir.resolve("logs"),
                 "-cp",
                 childClasspath(),
                 ChildMain.class.getName()
         );
         builder.directory(gameRoot.toFile());
         builder.redirectErrorStream(true);
+        Path log = tempDir.resolve("child.log");
+        builder.redirectOutput(log.toFile());
+        builder.environment().keySet().removeAll(List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS",
+                "AVRIX_ENVIRONMENT", "AVRIX_GAME_DIR", "ZOMBOID_DIR"));
         Process process = builder.start();
         try {
-            boolean finished = process.waitFor(30, TimeUnit.SECONDS);
-            if (!finished) {
-                process.destroyForcibly();
-            }
-            assertThat(finished).isTrue();
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(process.waitFor(30, TimeUnit.SECONDS)).as("child must complete the synthetic launch").isTrue();
+            String output = Files.readString(log, StandardCharsets.UTF_8);
             assertThat(process.exitValue()).as(output).isZero();
             assertThat(output).contains("heldMonitor=false", "entrypointRan=true");
         } finally {
-            process.destroyForcibly();
+            if (process.isAlive()) {
+                process.destroyForcibly();
+                assertThat(process.waitFor(5, TimeUnit.SECONDS)).as("child must exit after forced termination").isTrue();
+            }
+            process.getOutputStream().close();
+            process.getInputStream().close();
+            process.getErrorStream().close();
         }
     }
 
@@ -60,15 +72,20 @@ class ZomboidGameProviderEntrypointInitializationTest {
         return Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java");
     }
 
-    private static String childClasspath() {
-        StringBuilder classpath = new StringBuilder();
-        for (String entry : System.getProperty("java.class.path").split(File.pathSeparator)) {
-            if (classpath.length() > 0) {
-                classpath.append(File.pathSeparator);
+    private String childClasspath() throws Exception {
+        var entries = new LinkedHashSet<String>();
+        for (ClassLoader loader = getClass().getClassLoader(); loader != null; loader = loader.getParent()) {
+            if (loader instanceof URLClassLoader urls) {
+                for (URL url : urls.getURLs()) {
+                    if ("file".equals(url.getProtocol())) {
+                        entries.add(Path.of(url.toURI()).toAbsolutePath().toString());
+                    }
+                }
             }
-            classpath.append(Path.of(entry).toAbsolutePath());
         }
-        return classpath.toString();
+        Arrays.stream(System.getProperty("java.class.path").split(Pattern.quote(File.pathSeparator)))
+                .map(entry -> Path.of(entry).toAbsolutePath().toString()).forEach(entries::add);
+        return String.join(File.pathSeparator, entries);
     }
 
     /**
@@ -87,19 +104,31 @@ class ZomboidGameProviderEntrypointInitializationTest {
         public static void main(String[] args) throws Exception {
             try (KnotClassLoader loader = new KnotClassLoader(new URL[0], ChildMain.class.getClassLoader())) {
                 ZomboidGameProvider provider = new ZomboidGameProvider() {
-                    /** {@inheritDoc} */
+                    /**
+                     * Selects the class-initialization monitor probe.
+                     *
+                     * @return synthetic entrypoint binary name
+                     */
                     @Override
                     public String getEntrypoint() {
                         return MonitorProbeEntrypoint.class.getName();
                     }
 
-                    /** {@inheritDoc} */
+                    /**
+                     * Avoids reading installed game archives for this monitor-only fixture.
+                     *
+                     * @return synthetic normalized version
+                     */
                     @Override
                     public String getNormalizedVersion() {
                         return "42.0.0";
                     }
 
-                    /** {@inheritDoc} */
+                    /**
+                     * Prevents fixture setup from depending on game libraries.
+                     *
+                     * @return an empty library list
+                     */
                     @Override
                     public List<Path> getJavaLibsPath() {
                         return List.of();

@@ -7,6 +7,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.nio.file.Path;
 import java.nio.file.Files;
@@ -18,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Unit tests for Project Zomboid launch-argument handling.
  */
 @DisplayName("ZomboidGameProvider Argument Unit Tests")
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ZomboidGameProviderArgumentsTest {
 
     @TempDir
@@ -139,19 +142,31 @@ class ZomboidGameProviderArgumentsTest {
         }
 
         ZomboidGameProvider provider = new ZomboidGameProvider() {
-            /** {@inheritDoc} */
+            /**
+             * Keeps provider discovery rooted in the synthetic installation.
+             *
+             * @return fixture game directory
+             */
             @Override
             public Path getLaunchDirectory() {
                 return tempDir.resolve("game");
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Supplies the mod version independently of game bytecode.
+             *
+             * @return synthetic normalized version
+             */
             @Override
             public String getNormalizedVersion() {
                 return "42.0.0";
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Selects the active-mod configuration format under test.
+             *
+             * @return fixture execution environment
+             */
             @Override
             public Environment getEnvironment() {
                 return environment;

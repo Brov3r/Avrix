@@ -1,5 +1,8 @@
 package com.avrix.provider;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -13,6 +16,8 @@ import java.util.Set;
  * Resolves native-library directories for Project Zomboid installations.
  */
 public final class NativeLibraryLocator {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(NativeLibraryLocator.class);
 
     private final String osName;
     private final String osArch;
@@ -80,8 +85,9 @@ public final class NativeLibraryLocator {
                             path -> path.getFileName().toString().toLowerCase(Locale.ROOT)
                     ))
                     .forEach(nativeCollector::add);
-        } catch (Exception _) {
-            // Keep the already discovered paths; native discovery is best-effort.
+        } catch (Exception e) {
+            LOGGER.warn("Failed to enumerate native library directories in [{}]; keeping discovered paths",
+                    serverNativesRoot, e);
         }
     }
 

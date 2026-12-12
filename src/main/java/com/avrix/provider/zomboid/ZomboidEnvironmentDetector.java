@@ -90,6 +90,7 @@ public final class ZomboidEnvironmentDetector {
      *
      * @param launchDirectory game installation root
      * @return detected environment, never {@code null}
+     * @throws NullPointerException if {@code launchDirectory} is null
      */
     public Environment detect(Path launchDirectory) {
         Objects.requireNonNull(launchDirectory, "Launch directory cannot be null");
@@ -156,6 +157,7 @@ public final class ZomboidEnvironmentDetector {
      *
      * @param candidate candidate game root or path inside an application bundle
      * @return normalized directory containing the game files, or the normalized input when no bundle is found
+     * @throws NullPointerException if {@code candidate} is null
      */
     public static Path resolveMacBundleGameRoot(Path candidate) {
         Objects.requireNonNull(candidate, "Candidate path cannot be null");
@@ -417,6 +419,7 @@ public final class ZomboidEnvironmentDetector {
      *
      * @param launchDirectory candidate installation root
      * @return {@code true} when a server marker is present
+     * @throws NullPointerException if {@code launchDirectory} is null
      */
     public boolean hasServerMarker(Path launchDirectory) {
         Objects.requireNonNull(launchDirectory, "Launch directory cannot be null");
@@ -428,6 +431,7 @@ public final class ZomboidEnvironmentDetector {
      *
      * @param launchDirectory candidate installation root
      * @return {@code true} when a client marker is present
+     * @throws NullPointerException if {@code launchDirectory} is null
      */
     public boolean hasClientMarker(Path launchDirectory) {
         Objects.requireNonNull(launchDirectory, "Launch directory cannot be null");
@@ -492,6 +496,7 @@ public final class ZomboidEnvironmentDetector {
      *
      * @param launchDirectory candidate installation root
      * @return {@code true} when the directory looks like a dedicated-server installation
+     * @throws NullPointerException if {@code launchDirectory} is null
      */
     public static boolean looksLikeServerLayout(Path launchDirectory) {
         Objects.requireNonNull(launchDirectory, "Launch directory cannot be null");
@@ -506,6 +511,7 @@ public final class ZomboidEnvironmentDetector {
      *
      * @param launchDirectory candidate installation root
      * @return {@code true} when the directory looks like a client installation
+     * @throws NullPointerException if {@code launchDirectory} is null
      */
     public static boolean looksLikeClientLayout(Path launchDirectory) {
         Objects.requireNonNull(launchDirectory, "Launch directory cannot be null");

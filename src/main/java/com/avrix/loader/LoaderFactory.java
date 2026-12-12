@@ -21,12 +21,13 @@ import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.ServiceLoader;
 
 /**
  * Creates the default loader runtime and wires its services.
  * <p>
  * This class is the composition root for the default Avrix implementation. Game providers are discovered through
- * {@link GameProviderFactory} and {@link java.util.ServiceLoader}, so alternative implementations can be added
+ * {@link GameProviderFactory} and {@link ServiceLoader}, so alternative implementations can be added
  * without changing the bootstrap entrypoint.
  */
 public final class LoaderFactory {
@@ -54,6 +55,8 @@ public final class LoaderFactory {
 
     /**
      * Creates and initializes the default loader runtime.
+     * The calling thread uses the runtime classloader until it closes the context on the same thread.
+     * Cleanup preserves a replacement context classloader installed by the caller.
      *
      * @param config  loader configuration
      * @param rawArgs command-line arguments passed to the game
@@ -124,7 +127,8 @@ public final class LoaderFactory {
             ServiceManager.register(PluginManager.class, pluginManager);
             pluginManagerRegistered = true;
 
-            return new LoaderContext(classLoader, gameProvider, loaderProvider, pluginManager);
+            return new LoaderContext(classLoader, gameProvider, loaderProvider, pluginManager,
+                    Thread.currentThread(), previousContextClassLoader);
         } catch (RuntimeException | Error e) {
             closeQuietly(pluginManager);
             closeQuietly(gameProvider);
@@ -148,7 +152,9 @@ public final class LoaderFactory {
                 LOGGER.debug("Failed to close classloader after loader factory failure", closeFailure);
             }
 
-            Thread.currentThread().setContextClassLoader(previousContextClassLoader);
+            if (Thread.currentThread().getContextClassLoader() == classLoader) {
+                Thread.currentThread().setContextClassLoader(previousContextClassLoader);
+            }
             throw e;
         }
     }

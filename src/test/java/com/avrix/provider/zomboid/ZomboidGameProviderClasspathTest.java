@@ -1,9 +1,12 @@
 package com.avrix.provider.zomboid;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,15 +18,29 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Unit tests for Project Zomboid classpath discovery.
  */
 @DisplayName("ZomboidGameProvider Classpath Tests")
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ZomboidGameProviderClasspathTest {
 
     @TempDir
     Path tempDir;
 
     private String previousGameDir;
+    private String previousEnvironment;
+
+    @BeforeEach
+    void isolateEnvironment() {
+        previousGameDir = System.getProperty("avrix.game.dir");
+        previousEnvironment = System.getProperty("avrix.environment");
+        System.setProperty("avrix.environment", "client");
+    }
 
     @AfterEach
     void tearDown() {
+        if (previousEnvironment == null) {
+            System.clearProperty("avrix.environment");
+        } else {
+            System.setProperty("avrix.environment", previousEnvironment);
+        }
         if (previousGameDir == null) {
             System.clearProperty("avrix.game.dir");
         } else {
@@ -57,7 +74,6 @@ class ZomboidGameProviderClasspathTest {
     }
 
     private void useGameDirectory(Path directory) {
-        previousGameDir = System.getProperty("avrix.game.dir");
         System.setProperty("avrix.game.dir", directory.toAbsolutePath().toString());
     }
 }

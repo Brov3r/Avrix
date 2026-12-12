@@ -3,9 +3,12 @@ package com.avrix.provider.zomboid;
 import com.avrix.core.Environment;
 import com.avrix.core.KnotClassLoader;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.net.URL;
 import java.nio.file.Files;
@@ -19,15 +22,30 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Tests for Project Zomboid client/server environment detection.
  */
 @DisplayName("ZomboidGameProvider Environment Detection Tests")
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ZomboidGameProviderDetectionTest {
 
     @TempDir
     Path tempDir;
 
     private String previousGameDir;
+    private String previousEnvironment;
+
+    @BeforeEach
+    void isolateEnvironment() {
+        previousGameDir = System.getProperty("avrix.game.dir");
+        previousEnvironment = System.getProperty("avrix.environment");
+        // Invalid nonblank overrides intentionally fall through to the synthetic installation signals.
+        System.setProperty("avrix.environment", "test-detect-from-fixture");
+    }
 
     @AfterEach
     void tearDown() {
+        if (previousEnvironment == null) {
+            System.clearProperty("avrix.environment");
+        } else {
+            System.setProperty("avrix.environment", previousEnvironment);
+        }
         if (previousGameDir == null) {
             System.clearProperty("avrix.game.dir");
         } else {
@@ -146,7 +164,6 @@ class ZomboidGameProviderDetectionTest {
         Files.createDirectories(gameRoot);
         Files.createFile(gameRoot.resolve("projectzomboid.jar"));
 
-        previousGameDir = System.getProperty("avrix.game.dir");
         System.setProperty("avrix.game.dir", bundle.toAbsolutePath().toString());
 
         ZomboidGameProvider provider = new ZomboidGameProvider();
@@ -250,7 +267,6 @@ class ZomboidGameProviderDetectionTest {
     }
 
     private void useGameDirectory(Path directory) {
-        previousGameDir = System.getProperty("avrix.game.dir");
         System.setProperty("avrix.game.dir", directory.toAbsolutePath().toString());
     }
 }

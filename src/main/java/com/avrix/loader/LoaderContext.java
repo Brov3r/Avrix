@@ -27,6 +27,8 @@ public final class LoaderContext implements AutoCloseable {
     private final GameProvider gameProvider;
     private final LoaderProvider loaderProvider;
     private final PluginManager pluginManager;
+    private final Thread contextClassLoaderOwner;
+    private final ClassLoader previousContextClassLoader;
     private final AtomicBoolean closed = new AtomicBoolean();
     private boolean pluginsStopped;
 
@@ -45,10 +47,23 @@ public final class LoaderContext implements AutoCloseable {
             LoaderProvider loaderProvider,
             PluginManager pluginManager
     ) {
+        this(classLoader, gameProvider, loaderProvider, pluginManager, null, null);
+    }
+
+    LoaderContext(
+            KnotClassLoader classLoader,
+            GameProvider gameProvider,
+            LoaderProvider loaderProvider,
+            PluginManager pluginManager,
+            Thread contextClassLoaderOwner,
+            ClassLoader previousContextClassLoader
+    ) {
         this.classLoader = Objects.requireNonNull(classLoader, "KnotClassLoader cannot be null");
         this.gameProvider = Objects.requireNonNull(gameProvider, "GameProvider cannot be null");
         this.loaderProvider = loaderProvider;
         this.pluginManager = Objects.requireNonNull(pluginManager, "PluginManager cannot be null");
+        this.contextClassLoaderOwner = contextClassLoaderOwner;
+        this.previousContextClassLoader = previousContextClassLoader;
     }
 
     /**
@@ -139,10 +154,24 @@ public final class LoaderContext implements AutoCloseable {
 
     /**
      * Stops plugins and releases the game runtime after the launch has ended.
-     * Repeated calls have no effect. Non-fatal cleanup failures are logged.
+     * Resources are released at most once. Non-fatal cleanup failures are logged.
+     * A factory-installed context classloader is restored only when the creating thread calls this method
+     * and still uses this runtime's classloader. Closing from another thread never changes its owner's TCCL;
+     * the owner may call this method again to restore its own TCCL after resources have already been closed.
      */
     @Override
     public void close() {
+        try {
+            closeRuntime();
+        } finally {
+            if (Thread.currentThread() == contextClassLoaderOwner
+                    && contextClassLoaderOwner.getContextClassLoader() == classLoader) {
+                contextClassLoaderOwner.setContextClassLoader(previousContextClassLoader);
+            }
+        }
+    }
+
+    private void closeRuntime() {
         if (!closed.compareAndSet(false, true)) {
             return;
         }

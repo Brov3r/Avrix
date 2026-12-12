@@ -82,6 +82,7 @@ class GameProviderDefaultsTest {
 
         assertThatCode(() -> {
             provider.configure(new String[]{"-test"});
+            provider.validateLaunch();
             provider.beforeLaunch();
             provider.afterLaunch();
         }).doesNotThrowAnyException();
@@ -118,78 +119,128 @@ class GameProviderDefaultsTest {
     private static final class DefaultsProvider implements GameProvider {
         private int initCalls;
 
-        /** {@inheritDoc} */
+        /**
+         * Records initialization delegated by the interface's classloader overload.
+         */
         @Override
         public void init() {
             initCalls++;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Provides a no-op game entrypoint for descriptor-only checks.
+         *
+         * @param args unused fixture arguments
+         */
         @Override
         public void launch(String[] args) {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the fixture's unused launch arguments.
+         *
+         * @return a fresh empty argument array
+         */
         @Override
         public String[] getLaunchArgs() {
             return new String[0];
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the display name used to synthesize metadata.
+         *
+         * @return fixture game name
+         */
         @Override
         public String getName() {
             return "Defaults Game";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the identifier used to synthesize metadata.
+         *
+         * @return fixture provider ID
+         */
         @Override
         public String getId() {
             return "defaults-provider";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the ordered author list for metadata checks.
+         *
+         * @return two immutable fixture authors
+         */
         @Override
         public List<String> getAuthors() {
             return List.of("Author One", "Author Two");
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the license used to synthesize metadata.
+         *
+         * @return fixture license identifier
+         */
         @Override
         public String getLicense() {
             return "Apache-2.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies contacts used to synthesize metadata.
+         *
+         * @return immutable fixture contact list
+         */
         @Override
         public List<String> getContacts() {
             return List.of("https://example.test/defaults");
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the normalized version used in metadata.
+         *
+         * @return fixture semantic version
+         */
         @Override
         public String getNormalizedVersion() {
             return "2.0.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies the fixture's raw version without reading game bytecode.
+         *
+         * @return fixture raw version
+         */
         @Override
         public String getRawVersion() {
             return "2.0.0";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies a path without accessing a real game installation.
+         *
+         * @return current relative directory
+         */
         @Override
         public Path getLaunchDirectory() {
             return Path.of(".");
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Supplies a descriptor entrypoint that is never loaded.
+         *
+         * @return fixture entrypoint binary name
+         */
         @Override
         public String getEntrypoint() {
             return "test.Defaults";
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Selects the server environment for default metadata synthesis.
+         *
+         * @return server environment
+         */
         @Override
         public Environment getEnvironment() {
             return Environment.SERVER;

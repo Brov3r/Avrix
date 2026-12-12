@@ -24,11 +24,15 @@ class NativeLibraryLocatorTest {
     void shouldResolveWindowsNativeDirectories() throws Exception {
         Path win64 = Files.createDirectories(tempDir.resolve("win64"));
         Path nested = Files.createDirectories(tempDir.resolve("natives").resolve("win64"));
+        Files.createDirectories(tempDir.resolve("win32"));
+        Files.createDirectories(tempDir.resolve("winarm64"));
+        Files.createDirectories(tempDir.resolve("natives").resolve("linux64"));
+        Files.createFile(tempDir.resolve("natives").resolve("not-a-directory"));
 
         List<Path> paths = new NativeLibraryLocator("Windows 11", "amd64").locate(tempDir, false);
 
         assertThat(paths)
-                .contains(tempDir.toAbsolutePath().normalize(), win64, nested);
+                .containsExactly(tempDir.toAbsolutePath().normalize(), nested.getParent(), win64, nested);
     }
 
     @Test
@@ -36,10 +40,13 @@ class NativeLibraryLocatorTest {
     void shouldResolveLinuxArm64NativeDirectories() throws Exception {
         Path arm64 = Files.createDirectories(tempDir.resolve("linux-arm64"));
         Path aarch64 = Files.createDirectories(tempDir.resolve("natives").resolve("linux-aarch64"));
+        Files.createDirectories(tempDir.resolve("linux64"));
+        Files.createDirectories(tempDir.resolve("natives").resolve("linux-x86_64"));
+        Files.createDirectories(tempDir.resolve("natives").resolve("winarm64"));
 
         List<Path> paths = new NativeLibraryLocator("Linux", "aarch64").locate(tempDir, false);
 
-        assertThat(paths).contains(arm64, aarch64);
+        assertThat(paths).containsExactly(tempDir.toAbsolutePath().normalize(), aarch64.getParent(), arm64, aarch64);
     }
 
     @Test
@@ -47,10 +54,12 @@ class NativeLibraryLocatorTest {
     void shouldResolveMacArm64NativeDirectories() throws Exception {
         Path macArm64 = Files.createDirectories(tempDir.resolve("macarm64"));
         Path nested = Files.createDirectories(tempDir.resolve("natives").resolve("macarm64"));
+        Files.createDirectories(tempDir.resolve("mac64"));
+        Files.createDirectories(tempDir.resolve("natives").resolve("win64"));
 
         List<Path> paths = new NativeLibraryLocator("Mac OS X", "aarch64").locate(tempDir, false);
 
-        assertThat(paths).contains(macArm64, nested);
+        assertThat(paths).containsExactly(tempDir.toAbsolutePath().normalize(), nested.getParent(), macArm64, nested);
     }
 
     @Test
@@ -61,7 +70,7 @@ class NativeLibraryLocatorTest {
 
         List<Path> paths = new NativeLibraryLocator("Windows", "amd64").locate(tempDir, true);
 
-        assertThat(paths).contains(natives, platform);
+        assertThat(paths).containsExactly(tempDir.toAbsolutePath().normalize(), natives, platform);
     }
 
     @Test
@@ -72,11 +81,7 @@ class NativeLibraryLocatorTest {
         Path alpha = Files.createDirectories(natives.resolve("alpha"));
 
         List<Path> paths = new NativeLibraryLocator("Windows", "amd64").locate(tempDir, true);
-        List<Path> subdirectories = paths.stream()
-                .filter(path -> natives.equals(path.getParent()))
-                .toList();
-
-        assertThat(subdirectories).containsExactly(alpha, zeta);
+        assertThat(paths).containsExactly(tempDir.toAbsolutePath().normalize(), natives, alpha, zeta);
     }
 
     @Test
