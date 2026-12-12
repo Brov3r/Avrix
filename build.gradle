@@ -11,9 +11,10 @@ plugins {
 group = 'com.avrix'
 version = providers.gradleProperty('version').orElse('0.0.0').get()
 
+def javaVersion = 25
 def baseSuffix = 'Loader'
 def baseArchiveName = "${rootProject.name.capitalize()}-${baseSuffix}"
-def customBuildPath = System.getenv('BUILD_PATH') ?: layout.buildDirectory.get().asFile
+def customBuildPath = providers.environmentVariable('BUILD_PATH').orNull ?: layout.buildDirectory.get().asFile
 
 repositories {
     mavenCentral()
@@ -41,7 +42,7 @@ dependencies {
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(25)
+        languageVersion = JavaLanguageVersion.of(javaVersion)
     }
 
     withSourcesJar()
@@ -49,7 +50,7 @@ java {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
-    options.release = 25
+    options.release = javaVersion
     options.compilerArgs.add('-Xlint:deprecation')
 }
 
@@ -68,11 +69,6 @@ tasks.named('checkstyleTest') {
     enabled = false
 }
 
-tasks.named('check') {
-    dependsOn tasks.named('javadoc')
-    dependsOn 'smokeTest'
-}
-
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
 }
@@ -80,6 +76,34 @@ tasks.withType(Test).configureEach {
 tasks.named('test', Test) {
     dependsOn tasks.named('checkstyleMain')
     exclude '**/PackagedRuntimeSmokeTest*'
+
+    ['avrix.test.game.dir', 'avrix.test.approval.ui'].each { propertyName ->
+        def value = providers.systemProperty(propertyName)
+        inputs.property(propertyName, value).optional(true)
+        if (value.isPresent()) {
+            systemProperty propertyName, value.get()
+        }
+    }
+}
+
+def executableJar = tasks.named('shadowJar', ShadowJar).flatMap { it.archiveFile }
+
+tasks.register('smokeTest', Test) {
+    group = 'verification'
+    description = 'Verifies the self-contained shaded JAR and approval subprocess without launching the game.'
+    dependsOn tasks.named('shadowJar')
+    dependsOn tasks.named('testClasses')
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    include '**/PackagedRuntimeSmokeTest.class'
+
+    inputs.file(executableJar)
+    systemProperty 'avrix.test.loader.jar', executableJar.get().asFile.absolutePath
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('javadoc')
+    dependsOn tasks.named('smokeTest')
 }
 
 tasks.named('processResources', ProcessResources) {
@@ -106,11 +130,16 @@ tasks.named('processResources', ProcessResources) {
     }
 }
 
+['shadowJar', 'sourcesJar'].each { taskName ->
+    tasks.named(taskName, Jar) {
+        archiveBaseName.set(baseArchiveName)
+        destinationDirectory.set(file(customBuildPath))
+    }
+}
+
 tasks.named('shadowJar', ShadowJar) {
     dependsOn tasks.named('checkstyleMain')
-    archiveBaseName.set(baseArchiveName)
     archiveClassifier.set('')
-    destinationDirectory.set(file(customBuildPath))
 
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
     mergeServiceFiles()
@@ -130,6 +159,25 @@ tasks.named('shadowJar', ShadowJar) {
                 'Main-Class': 'com.avrix.Main',
                 'Enable-Native-Access': 'ALL-UNNAMED'
         )
+    }
+}
+
+tasks.named('sourcesJar', Jar) {
+    archiveClassifier.set('sources')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+tasks.named('jar') {
+    enabled = false
+}
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            // The shaded JAR already contains runtime dependencies, so the POM must not declare them again.
+            artifact tasks.named('shadowJar')
+            artifact tasks.named('sourcesJar')
+        }
     }
 }
 
@@ -165,7 +213,7 @@ tasks.register('syncWorkshopJar', Copy) {
     dependsOn tasks.named('shadowJar')
     dependsOn tasks.named('updateWorkshopModInfo')
 
-    from(tasks.named('shadowJar', ShadowJar).flatMap { it.archiveFile })
+    from(executableJar)
     into(workshopLibsDir)
     rename { 'Avrix-Loader.jar' }
 }
@@ -175,27 +223,6 @@ tasks.register('buildJar') {
     description = 'Builds the shaded loader JAR and syncs it into the Workshop mod.'
 
     dependsOn tasks.named('syncWorkshopJar')
-}
-
-tasks.named('sourcesJar', Jar) {
-    archiveBaseName.set(baseArchiveName)
-    archiveClassifier.set('sources')
-    destinationDirectory.set(file(customBuildPath))
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-}
-
-publishing {
-    publications {
-        mavenJava(MavenPublication) {
-            // The shaded JAR already contains runtime dependencies, so the POM must not declare them again.
-            artifact tasks.named('shadowJar')
-            artifact tasks.named('sourcesJar')
-        }
-    }
-}
-
-tasks.named('jar') {
-    enabled = false
 }
 
 tasks.register('releaseBuildJar') {
@@ -215,10 +242,10 @@ def pzClientDirProperty = providers.gradleProperty('pzClientDir')
 def pzServerDirProperty = providers.gradleProperty('pzServerDir')
         .orElse(providers.environmentVariable('PZ_SERVER_DIR'))
 
-def userHome = System.getProperty('user.home')
-def osName = (System.getProperty('os.name') ?: '').toLowerCase(Locale.ROOT)
-def programFilesX86 = System.getenv('ProgramFiles(x86)') ?: 'C:/Program Files (x86)'
-def programFiles = System.getenv('ProgramFiles') ?: 'C:/Program Files'
+def userHome = providers.systemProperty('user.home').orNull
+def osName = providers.systemProperty('os.name').orElse('').get().toLowerCase(Locale.ROOT)
+def programFilesX86 = providers.environmentVariable('ProgramFiles(x86)').orNull ?: 'C:/Program Files (x86)'
+def programFiles = providers.environmentVariable('ProgramFiles').orNull ?: 'C:/Program Files'
 
 def steamCommonRoots = []
 if (osName.contains('win')) {
@@ -307,11 +334,16 @@ def serverRunJvmArgs = commonRunJvmArgs + [
         "-Xmx${pzServerMaxHeap.get()}"
 ]
 
-tasks.register('runClient', JavaExec) {
-    group = 'run'
+['runClient', 'runServer'].each { taskName ->
+    tasks.register(taskName, JavaExec) {
+        group = 'run'
+        classpath = sourceSets.main.runtimeClasspath
+        mainClass = 'com.avrix.Main'
+    }
+}
+
+tasks.named('runClient', JavaExec) {
     description = 'Runs the Project Zomboid client with Avrix from the current IDE.'
-    classpath = sourceSets.main.runtimeClasspath
-    mainClass = 'com.avrix.Main'
     jvmArgs clientRunJvmArgs
     doFirst {
         File gameDirectory = resolveGameDirectory('runClient', pzClientDirProperty, defaultClientDir)
@@ -320,11 +352,8 @@ tasks.register('runClient', JavaExec) {
     }
 }
 
-tasks.register('runServer', JavaExec) {
-    group = 'run'
+tasks.named('runServer', JavaExec) {
     description = 'Runs the Project Zomboid dedicated server with Avrix from the current IDE.'
-    classpath = sourceSets.main.runtimeClasspath
-    mainClass = 'com.avrix.Main'
     standardInput = System.in
     jvmArgs serverRunJvmArgs
     doFirst {
@@ -347,18 +376,4 @@ tasks.register('benchmark', JavaExec) {
     if (benchmarkPluginCount.isPresent()) {
         args benchmarkPluginCount.get()
     }
-}
-
-tasks.register('smokeTest', Test) {
-    group = 'verification'
-    description = 'Verifies the self-contained shaded JAR and approval subprocess without launching the game.'
-    dependsOn tasks.named('shadowJar')
-    dependsOn tasks.named('testClasses')
-    testClassesDirs = sourceSets.test.output.classesDirs
-    classpath = sourceSets.test.runtimeClasspath
-    include '**/PackagedRuntimeSmokeTest.class'
-
-    def executableJar = tasks.named('shadowJar', ShadowJar).flatMap { it.archiveFile }
-    inputs.file(executableJar)
-    systemProperty 'avrix.test.loader.jar', executableJar.get().asFile.absolutePath
 }
