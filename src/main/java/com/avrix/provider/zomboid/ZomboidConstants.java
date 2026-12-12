@@ -11,7 +11,7 @@ public final class ZomboidConstants {
     public static final String PROVIDER_ID = "project-zomboid";
 
     /**
-     * Runtime marker file used by Project Zomboid Lua code to detect an active Avrix launch.
+     * Legacy compatibility marker name; its presence does not identify the JVM executing Lua.
      */
     public static final String RUNTIME_MARKER_NAME = "avrix-active.marker";
 

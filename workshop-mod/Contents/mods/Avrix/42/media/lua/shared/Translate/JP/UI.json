@@ -1,7 +1,8 @@
 {
-    "UI_Avrix_WarningInactive": "AVRIX ローダーは有効ではありません",
-    "UI_Avrix_WarningLine1": "Avrix は有効ですが、ゲームは Avrix ローダーなしで起動されています。",
-    "UI_Avrix_WarningLine2": "Project Zomboid を終了してください。",
+    "UI_Avrix_ModVersionLabel": "Avrix MOD",
+    "UI_Avrix_WarningInactive": "AVRIX マーカーが見つかりません",
+    "UI_Avrix_WarningLine1": "このキャッシュに Avrix の実行マーカーが見つかりません。ただし、現在の JVM がどのように起動されたかを証明するものではありません。",
+    "UI_Avrix_WarningLine2": "Java プラグインの動作を期待していた場合は、再起動する前に Avrix の起動プロファイルとローダーのログを確認してください。",
     "UI_Avrix_WarningLine3": "Project Zomboid の起動オプションに、Steam ワークショップの MOD 説明に記載されている -pzexeconfig の行を追加してください。",
     "UI_Avrix_WarningLine4": "ローダーが有効になるまで、プラグインとミックスインは読み込まれません。",
     "UI_Avrix_WarningTitle": "Avrix ローダーの警告"

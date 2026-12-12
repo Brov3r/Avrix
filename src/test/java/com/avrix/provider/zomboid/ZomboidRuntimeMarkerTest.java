@@ -3,6 +3,8 @@ package com.avrix.provider.zomboid;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Unit tests for {@link ZomboidRuntimeMarker} file handling.
  */
 @DisplayName("ZomboidRuntimeMarker Unit Tests")
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ZomboidRuntimeMarkerTest {
 
     @TempDir
@@ -30,8 +33,7 @@ class ZomboidRuntimeMarkerTest {
         String originalUserDir = System.getProperty("user.dir");
         System.setProperty("user.dir", tempDir.toString());
 
-        try {
-            ZomboidRuntimeMarker marker = new ZomboidRuntimeMarker();
+        try (var marker = new ZomboidRuntimeMarker()) {
             Path markerFile = tempDir.resolve(ZomboidConstants.RUNTIME_MARKER_NAME);
 
             assertThat(marker.activate()).containsExactly(markerFile);
@@ -45,7 +47,11 @@ class ZomboidRuntimeMarkerTest {
             marker.deactivate();
             assertThat(markerFile).doesNotExist();
         } finally {
-            System.setProperty("user.dir", originalUserDir);
+            if (originalUserDir == null) {
+                System.clearProperty("user.dir");
+            } else {
+                System.setProperty("user.dir", originalUserDir);
+            }
         }
     }
 }

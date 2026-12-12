@@ -1,7 +1,8 @@
 {
-    "UI_Avrix_WarningInactive": "LE CHARGEUR AVRIX N'EST PAS ACTIF",
-    "UI_Avrix_WarningLine1": "Avrix est activé, mais le jeu a été lancé sans le chargeur Avrix.",
-    "UI_Avrix_WarningLine2": "Fermez Project Zomboid.",
+    "UI_Avrix_ModVersionLabel": "Mod Avrix",
+    "UI_Avrix_WarningInactive": "MARQUEUR AVRIX NON DÉTECTÉ",
+    "UI_Avrix_WarningLine1": "Aucun marqueur d'exécution Avrix n'a été détecté dans ce cache. Cela ne prouve pas comment cette JVM a été démarrée.",
+    "UI_Avrix_WarningLine2": "Si vous attendiez des plugins Java, vérifiez le profil de lancement Avrix et les journaux du chargeur avant de redémarrer.",
     "UI_Avrix_WarningLine3": "Dans les options de lancement de Project Zomboid, ajoutez la ligne -pzexeconfig indiquée dans la description du mod sur le Steam Workshop.",
     "UI_Avrix_WarningLine4": "Tant que le chargeur n'est pas actif, les plugins et mixins ne se chargeront pas.",
     "UI_Avrix_WarningTitle": "Avertissement du chargeur Avrix"

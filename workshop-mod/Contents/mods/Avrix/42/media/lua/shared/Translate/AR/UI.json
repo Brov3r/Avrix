@@ -1,7 +1,8 @@
 {
-    "UI_Avrix_WarningInactive": "محمّل AVRIX غير نشط",
-    "UI_Avrix_WarningLine1": "Avrix مفعّل، لكن اللعبة بدأت بدون محمّل Avrix.",
-    "UI_Avrix_WarningLine2": "أغلق Project Zomboid.",
+    "UI_Avrix_ModVersionLabel": "إضافة Avrix",
+    "UI_Avrix_WarningInactive": "لم يتم العثور على علامة AVRIX",
+    "UI_Avrix_WarningLine1": "لم يتم العثور على علامة تشغيل Avrix في ذاكرة التخزين المؤقت هذه. هذا لا يثبت كيفية بدء JVM الحالية.",
+    "UI_Avrix_WarningLine2": "إذا كنت تتوقع تشغيل إضافات Java، فتحقق من ملف تشغيل Avrix وسجلات المحمّل قبل إعادة التشغيل.",
     "UI_Avrix_WarningLine3": "في خيارات تشغيل Project Zomboid، أضف سطر -pzexeconfig الموجود في وصف الإضافة على Steam Workshop.",
     "UI_Avrix_WarningLine4": "إلى أن يصبح المحمّل نشطًا، لن يتم تحميل إضافات Avrix وmixins.",
     "UI_Avrix_WarningTitle": "تحذير محمّل Avrix"

@@ -5,8 +5,13 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.BufferedReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,32 +37,41 @@ public class RuntimeMarkerCrashTest {
         Path marker = cache.resolve("Lua").resolve(ZomboidConstants.RUNTIME_MARKER_NAME);
         Path java = Path.of(System.getProperty("java.home"), "bin", "java.exe");
 
-        Process process = new ProcessBuilder(
+        ProcessBuilder builder = new ProcessBuilder(
                 java.toString(),
                 "-cp", System.getProperty("java.class.path"),
                 Holder.class.getName(),
                 game.toString(),
                 cache.toString()
-        ).redirectErrorStream(true).start();
-
+        ).redirectError(directory.resolve("stderr.log").toFile());
+        builder.environment().keySet().removeAll(List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"));
+        Process process = builder.start();
+        var reader = Executors.newSingleThreadExecutor(
+                Thread.ofPlatform().daemon().name("marker-crash-output").factory());
         try {
-            await(marker, true, 20);
+            BufferedReader output = process.inputReader(StandardCharsets.UTF_8);
+            var ready = reader.submit(output::readLine);
+            assertThat(ready.get(20, TimeUnit.SECONDS)).isEqualTo("READY");
             assertThat(marker).isRegularFile();
             assertThat(process.isAlive()).isTrue();
         } finally {
-            process.destroyForcibly();
-            assertThat(process.waitFor(20, TimeUnit.SECONDS)).isTrue();
+            try {
+                process.destroyForcibly();
+                assertThat(process.waitFor(20, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                reader.shutdownNow();
+                assertThat(reader.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+                process.getOutputStream().close();
+                process.getInputStream().close();
+                process.getErrorStream().close();
+            }
         }
 
-        await(marker, false, 10);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (Files.exists(marker) && System.nanoTime() < deadline) {
+            Thread.yield();
+        }
         assertThat(marker).doesNotExist();
-    }
-
-    private static void await(Path file, boolean present, long timeoutSeconds) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
-        while (Files.exists(file) != present && System.nanoTime() < deadline) {
-            Thread.sleep(50);
-        }
     }
 
     /**
@@ -83,10 +97,12 @@ public class RuntimeMarkerCrashTest {
         public static void main(String[] args) throws Exception {
             System.setProperty("user.dir", args[0]);
             try (var marker = new ZomboidRuntimeMarker()) {
-                marker.activate(Path.of(args[1]));
+                if (marker.activate(Path.of(args[1])).isEmpty()) {
+                    throw new IllegalStateException("Marker activation failed");
+                }
                 System.out.println("READY");
                 System.out.flush();
-                Thread.sleep(TimeUnit.MINUTES.toMillis(5));
+                new CountDownLatch(1).await();
             }
         }
     }

@@ -1,7 +1,8 @@
 {
-    "UI_Avrix_WarningInactive": "AVRIX 로더가 활성화되지 않았습니다",
-    "UI_Avrix_WarningLine1": "Avrix가 활성화되어 있지만 게임이 Avrix 로더 없이 시작되었습니다.",
-    "UI_Avrix_WarningLine2": "Project Zomboid를 종료하세요.",
+    "UI_Avrix_ModVersionLabel": "Avrix 모드",
+    "UI_Avrix_WarningInactive": "AVRIX 마커를 찾을 수 없습니다",
+    "UI_Avrix_WarningLine1": "이 캐시에서 Avrix 실행 마커를 찾지 못했습니다. 이것만으로 현재 JVM이 어떻게 시작되었는지는 알 수 없습니다.",
+    "UI_Avrix_WarningLine2": "Java 플러그인 실행을 예상했다면 다시 시작하기 전에 Avrix 시작 프로필과 로더 로그를 확인하세요.",
     "UI_Avrix_WarningLine3": "Project Zomboid 실행 옵션에 Steam 창작마당 모드 설명에 나와 있는 -pzexeconfig 줄을 추가하세요.",
     "UI_Avrix_WarningLine4": "로더가 활성화될 때까지 플러그인과 믹스인이 로드되지 않습니다.",
     "UI_Avrix_WarningTitle": "Avrix 로더 경고"

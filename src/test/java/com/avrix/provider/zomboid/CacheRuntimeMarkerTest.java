@@ -2,6 +2,8 @@ package com.avrix.provider.zomboid;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -15,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * Verifies the cache marker used by Lua for manual and Workshop launches.
  */
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 public class CacheRuntimeMarkerTest {
 
     @TempDir
@@ -43,7 +46,11 @@ public class CacheRuntimeMarkerTest {
                 assertThat(Long.parseLong(Files.readString(marker))).isPositive();
             }
         } finally {
-            System.setProperty("user.dir", originalDirectory);
+            if (originalDirectory == null) {
+                System.clearProperty("user.dir");
+            } else {
+                System.setProperty("user.dir", originalDirectory);
+            }
         }
         assertThat(marker).doesNotExist();
         assertThat(cache.resolve(ZomboidConstants.RUNTIME_MARKER_NAME)).doesNotExist();

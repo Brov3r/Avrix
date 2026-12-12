@@ -37,6 +37,12 @@ public class ZomboidWorkingDirectoryIntegrationTest {
         assertThat(runProbe(gameRoot, gameRoot, output)).isZero();
         assertThat(Files.readString(output)).contains("NIO=fixture-media", "IO=fixture-media");
         assertThat(gameRoot.resolve(ZomboidConstants.RUNTIME_MARKER_NAME)).doesNotExist();
+        Path lua = tempDir.resolve("cache").resolve("Lua");
+        assertThat(lua.resolve(ZomboidConstants.RUNTIME_MARKER_NAME)).doesNotExist();
+        try (var files = Files.list(lua)) {
+            assertThat(files.map(path -> path.getFileName().toString()).toList())
+                    .noneMatch(name -> name.startsWith(ZomboidRuntimeMarker.OWNER_PREFIX));
+        }
     }
 
     /**
@@ -52,6 +58,7 @@ public class ZomboidWorkingDirectoryIntegrationTest {
         assertThat(runProbe(gameRoot, otherDirectory, output)).isNotZero();
         assertThat(Files.readString(output)).contains("Change directory to the game root").doesNotContain("NIO=");
         assertThat(gameRoot.resolve(ZomboidConstants.RUNTIME_MARKER_NAME)).doesNotExist();
+        assertThat(tempDir.resolve("cache")).doesNotExist();
     }
 
     private Path createInstallation() throws Exception {
@@ -63,18 +70,28 @@ public class ZomboidWorkingDirectoryIntegrationTest {
 
     private int runProbe(Path gameRoot, Path workingDirectory, Path output) throws Exception {
         String executable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
-        Process process = new ProcessBuilder(
+        ProcessBuilder builder = new ProcessBuilder(
                 Path.of(System.getProperty("java.home"), "bin", executable).toString(),
                 "-Davrix.game.dir=" + gameRoot,
-                 "-Davrix.log.dir=" + tempDir.resolve("logs"),
-                 "-D" + ZomboidConstants.CACHE_DIR_PROPERTY + "=" + tempDir.resolve("cache"),
+                "-Davrix.environment=client",
+                "-Davrix.log.dir=" + tempDir.resolve("logs"),
+                "-D" + ZomboidConstants.CACHE_DIR_PROPERTY + "=" + tempDir.resolve("cache"),
                 "-cp", childClasspath(), ChildMain.class.getName()
-        ).directory(workingDirectory.toFile()).redirectErrorStream(true).redirectOutput(output.toFile()).start();
+        ).directory(workingDirectory.toFile()).redirectErrorStream(true).redirectOutput(output.toFile());
+        builder.environment().keySet().removeAll(List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS",
+                "AVRIX_ENVIRONMENT", "AVRIX_GAME_DIR", "ZOMBOID_DIR"));
+        Process process = builder.start();
         try {
             assertThat(process.waitFor(20, TimeUnit.SECONDS)).isTrue();
             return process.exitValue();
         } finally {
-            process.destroyForcibly();
+            if (process.isAlive()) {
+                process.destroyForcibly();
+                assertThat(process.waitFor(5, TimeUnit.SECONDS)).as("child must exit after forced termination").isTrue();
+            }
+            process.getOutputStream().close();
+            process.getInputStream().close();
+            process.getErrorStream().close();
         }
     }
 
@@ -108,19 +125,31 @@ public class ZomboidWorkingDirectoryIntegrationTest {
         public static void main(String[] args) throws Exception {
             try (var loader = new KnotClassLoader(new URL[0], ChildMain.class.getClassLoader())) {
                 var provider = new ZomboidGameProvider() {
-                    /** {@inheritDoc} */
+                    /**
+                     * Selects the synthetic filesystem probe instead of a game class.
+                     *
+                     * @return test entrypoint binary name
+                     */
                     @Override
                     public String getEntrypoint() {
                         return GameMain.class.getName();
                     }
 
-                    /** {@inheritDoc} */
+                    /**
+                     * Supplies a fixture version without reading game archives.
+                     *
+                     * @return synthetic normalized version
+                     */
                     @Override
                     public String getNormalizedVersion() {
                         return "42.0.0";
                     }
 
-                    /** {@inheritDoc} */
+                    /**
+                     * Keeps the probe independent of installed game libraries.
+                     *
+                     * @return an empty library list
+                     */
                     @Override
                     public List<Path> getJavaLibsPath() {
                         return List.of();
@@ -143,12 +172,16 @@ public class ZomboidWorkingDirectoryIntegrationTest {
         }
 
         /**
-         * Reads fixture media through both filesystem APIs.
+         * Checks marker publication and reads fixture media through both filesystem APIs.
          *
          * @param args unused game arguments
          * @throws Exception if relative media lookup fails
          */
         public static void main(String[] args) throws Exception {
+            Path lua = Path.of(System.getProperty(ZomboidConstants.CACHE_DIR_PROPERTY)).resolve("Lua");
+            if (!Files.isRegularFile(lua.resolve(ZomboidConstants.RUNTIME_MARKER_NAME))) {
+                throw new IllegalStateException("Provider did not publish the runtime marker before game startup");
+            }
             System.out.println("NIO=" + Files.readString(Path.of("media.txt")));
             try (var input = new FileInputStream("media.txt")) {
                 System.out.println("IO=" + new String(input.readAllBytes(), StandardCharsets.UTF_8));

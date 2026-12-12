@@ -112,7 +112,7 @@ function AvrixWarningPanel:prerender()
     self:drawRectBorder(UI_MARGIN, bannerY, self.width - UI_MARGIN * 2, BANNER_HEIGHT,
         0.9, 0.9, 0.25, 0.25)
     self:drawTextCentre(
-        UI.translate("UI_Avrix_WarningInactive", "AVRIX LOADER IS NOT ACTIVE"),
+        UI.translate("UI_Avrix_WarningInactive", "AVRIX MARKER NOT DETECTED"),
         self.width / 2, bannerY + 8, 1, 0.45, 0.45, 1, UIFont.Medium)
 end
 
@@ -121,19 +121,23 @@ function AvrixWarningPanel:onOK()
     self:removeFromUIManager()
 end
 
---- Shows a warning when the mod is enabled without an active Avrix loader.
+--- Shows missing-cache guidance, never an assertion about the current JVM's loader.
 local function showWarning()
-    if shown or Runtime.isActive() then
-        shown = true
+    if shown then
+        return
+    end
+    local observation = Runtime.inspect()
+    if observation.state ~= "not-detected" then
         return
     end
 
     shown = true
 
     local text = UI.translate("UI_Avrix_WarningLine1",
-                "Avrix is enabled, but the game was started without the Avrix loader.")
+                "No Avrix runtime marker was detected in this cache. This does not prove how this JVM was started.")
             .. "\n\n"
-            .. UI.translate("UI_Avrix_WarningLine2", "Close Project Zomboid.")
+            .. UI.translate("UI_Avrix_WarningLine2",
+                "If you expected Java plugins, check the Avrix launch profile and loader logs before restarting.")
             .. "\n"
             .. UI.translate("UI_Avrix_WarningLine3",
                 "In the Project Zomboid launch options, add the -pzexeconfig line shown in the mod description on the Steam Workshop.")
@@ -153,7 +157,7 @@ local function showWarning()
     panel:addToUIManager()
     panel:setAlwaysOnTop(true)
     panel:bringToTop()
-    logWarn("loader warning shown")
+    logWarn("missing cache marker guidance shown; current-JVM ownership was not inferred")
 end
 
 --- Decrements the delay and shows the warning when the delay expires.

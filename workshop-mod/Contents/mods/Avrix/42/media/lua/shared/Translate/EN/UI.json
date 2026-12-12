@@ -1,7 +1,8 @@
 {
-    "UI_Avrix_WarningInactive": "AVRIX LOADER IS NOT ACTIVE",
-    "UI_Avrix_WarningLine1": "Avrix is enabled, but the game was started without the Avrix loader.",
-    "UI_Avrix_WarningLine2": "Close Project Zomboid.",
+    "UI_Avrix_ModVersionLabel": "Avrix mod",
+    "UI_Avrix_WarningInactive": "AVRIX MARKER NOT DETECTED",
+    "UI_Avrix_WarningLine1": "No Avrix runtime marker was detected in this cache. This does not prove how this JVM was started.",
+    "UI_Avrix_WarningLine2": "If you expected Java plugins, check the Avrix launch profile and loader logs before restarting.",
     "UI_Avrix_WarningLine3": "In the Project Zomboid launch options, add the -pzexeconfig line shown in the mod description on the Steam Workshop.",
     "UI_Avrix_WarningLine4": "Until the loader is active, plugins and mixins will not load.",
     "UI_Avrix_WarningTitle": "Avrix Loader Warning"

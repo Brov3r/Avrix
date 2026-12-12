@@ -1,9 +1,8 @@
--- Appends the Avrix version tag to the game version text shown by the game.
+-- Shows the installed Workshop mod version, not the Java loader version.
 --
--- The tag is only added while the Avrix loader marker reports an active
--- session, so a regular launch keeps the vanilla version text.
+-- A cache marker cannot identify the current JVM or its loader build.
 
-local Runtime = require "avrix/runtime"
+local UI = require "avrix/ui"
 
 require "ISUI/ISVersionWaterMark"
 require "OptionScreens/MainScreen"
@@ -30,10 +29,13 @@ local function readAvrixVersion()
     end
 
     local version = nil
-    if getModInfoByID ~= nil then
-        local ok, modInfo = pcall(getModInfoByID, "Avrix")
-        if ok and modInfo ~= nil then
-            version = modInfo:getModVersion()
+    if type(getModInfoByID) == "function" then
+        local ok, value = pcall(function()
+            local modInfo = getModInfoByID("Avrix")
+            return modInfo and modInfo:getModVersion() or nil
+        end)
+        if ok then
+            version = value
         end
     end
 
@@ -48,18 +50,14 @@ local function readAvrixVersion()
 end
 
 --- Builds the suffix appended to the game version text.
----@return string suffix Text in the form ` (Avrix vX.X.X)`, or an empty string when the tag is unavailable.
+---@return string suffix Workshop mod version label, or an empty string when unavailable.
 local function buildSuffix()
-    if not Runtime.isActive() then
-        return ""
-    end
-
     local version = readAvrixVersion()
     if version == nil then
         return ""
     end
 
-    return " (Avrix v" .. version .. ")"
+    return " (" .. UI.translate("UI_Avrix_ModVersionLabel", "Avrix mod") .. " v" .. tostring(version) .. ")"
 end
 
 --- Appends the Avrix version tag to the main menu version text.

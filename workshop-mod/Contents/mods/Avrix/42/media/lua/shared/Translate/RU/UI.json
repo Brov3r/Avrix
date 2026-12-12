@@ -1,7 +1,8 @@
 {
-    "UI_Avrix_WarningInactive": "ЗАГРУЗЧИК AVRIX НЕ АКТИВЕН",
-    "UI_Avrix_WarningLine1": "Avrix включён, но игра запущена без загрузчика Avrix.",
-    "UI_Avrix_WarningLine2": "Закройте Project Zomboid.",
+    "UI_Avrix_ModVersionLabel": "Мод Avrix",
+    "UI_Avrix_WarningInactive": "МАРКЕР AVRIX НЕ ОБНАРУЖЕН",
+    "UI_Avrix_WarningLine1": "В этом кеше не обнаружен маркер Avrix. Это не определяет, как была запущена текущая JVM.",
+    "UI_Avrix_WarningLine2": "Если ожидалась работа Java-плагинов, перед перезапуском проверьте профиль запуска Avrix и логи загрузчика.",
     "UI_Avrix_WarningLine3": "В параметрах запуска Project Zomboid укажите строку -pzexeconfig из описания мода в Steam Workshop.",
     "UI_Avrix_WarningLine4": "Пока загрузчик не активен, плагины и миксины загружаться не будут.",
     "UI_Avrix_WarningTitle": "Предупреждение загрузчика Avrix"

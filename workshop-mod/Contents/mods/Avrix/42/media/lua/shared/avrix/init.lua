@@ -1,7 +1,6 @@
 -- Avrix runtime check.
 --
--- The check uses the shared Runtime module so the client UI and this startup
--- message agree on what counts as an active loader session.
+-- Cache observations cannot identify the JVM executing Lua.
 
 local Runtime = require "avrix/runtime"
 
@@ -17,9 +16,21 @@ local function logWarn(message)
     print("WARN: [Avrix] " .. tostring(message))
 end
 
-if Runtime.isActive() then
-    logInfo("Loader detected: this game session is running through Avrix.")
+local observation = Runtime.inspect()
+if observation.state == "single-owner" or observation.state == "conflict" then
+    if observation.state == "single-owner" then
+        logInfo("One live Avrix owner signal is present in this cache.")
+    else
+        logInfo("Multiple live Avrix owners share this cache; no single owner can be selected.")
+    end
+    for _, owner in ipairs(observation.owners) do
+        logInfo("Cache owner " .. owner.id .. " (PID " .. owner.pid .. "); not identified as this JVM.")
+    end
+elseif observation.state == "legacy" then
+    logInfo("A live legacy Avrix cache signal is present; its owner cannot be identified.")
+elseif observation.state == "not-detected" then
+    logWarn("No Avrix runtime marker was detected in this cache; this is not proof of the JVM launch mode.")
+    logWarn("If Java plugins were expected, check the Avrix launch profile and loader logs.")
 else
-    logWarn("The Avrix Workshop mod is enabled, but the Avrix loader is NOT active.")
-    logWarn("Launch Project Zomboid with the Avrix -pzexeconfig profile.")
+    logInfo("Avrix cache diagnostics are unavailable or changing; no conclusion about this JVM's loader is possible.")
 end

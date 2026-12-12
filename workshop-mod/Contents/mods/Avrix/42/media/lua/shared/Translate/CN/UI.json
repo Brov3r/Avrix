@@ -1,7 +1,8 @@
 {
-    "UI_Avrix_WarningInactive": "AVRIX 加载器未激活",
-    "UI_Avrix_WarningLine1": "Avrix 已启用，但游戏启动时没有加载 Avrix 加载器。",
-    "UI_Avrix_WarningLine2": "请关闭 Project Zomboid。",
+    "UI_Avrix_ModVersionLabel": "Avrix 模组",
+    "UI_Avrix_WarningInactive": "未检测到 AVRIX 标记",
+    "UI_Avrix_WarningLine1": "在此缓存中未检测到 Avrix 运行标记。这并不能证明当前 JVM 是如何启动的。",
+    "UI_Avrix_WarningLine2": "如果您希望运行 Java 插件，请在重启前检查 Avrix 启动配置和加载器日志。",
     "UI_Avrix_WarningLine3": "请在 Project Zomboid 的启动参数中添加 Steam 创意工坊模组说明中给出的 -pzexeconfig 行。",
     "UI_Avrix_WarningLine4": "在加载器激活之前，插件和 mixin 不会加载。",
     "UI_Avrix_WarningTitle": "Avrix 加载器警告"
