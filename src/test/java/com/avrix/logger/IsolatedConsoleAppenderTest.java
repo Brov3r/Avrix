@@ -58,6 +58,7 @@ class IsolatedConsoleAppenderTest {
         if (appender.isStarted()) {
             appender.stop();
         }
+        context.stop();
     }
 
     @Test
@@ -194,6 +195,13 @@ class IsolatedConsoleAppenderTest {
         assertThat(outText()).isEmpty();
         assertThat(errText()).isEmpty();
         assertThat(errorStatusMessages()).isEmpty();
+
+        encoder.payload = event -> "after null".getBytes(StandardCharsets.UTF_8);
+        appender.append(event(Level.INFO, "next"));
+
+        assertThat(encoder.encodeCount).isEqualTo(2);
+        assertThat(outText()).isEqualTo("after null");
+        assertThat(errorStatusMessages()).isEmpty();
     }
 
     @Test
@@ -205,8 +213,17 @@ class IsolatedConsoleAppenderTest {
 
         appender.append(event(Level.ERROR, "ignored"));
 
+        assertThat(encoder.encodeCount).isEqualTo(1);
         assertThat(outText()).isEmpty();
         assertThat(errText()).isEmpty();
+        assertThat(errorStatusMessages()).isEmpty();
+
+        encoder.payload = event -> "after empty".getBytes(StandardCharsets.UTF_8);
+        appender.append(event(Level.INFO, "next"));
+
+        assertThat(encoder.encodeCount).isEqualTo(2);
+        assertThat(outText()).isEqualTo("after empty");
+        assertThat(errorStatusMessages()).isEmpty();
     }
 
     @Test
@@ -290,6 +307,12 @@ class IsolatedConsoleAppenderTest {
     @DisplayName("Should report an error status when the target stream rejects the write")
     void shouldReportWriteFailure() {
         replaceField(appender, "outStream", new OutputStream() {
+            /**
+             * Rejects console output to simulate a descriptor failure.
+             *
+             * @param value ignored output byte
+             * @throws IOException always because the simulated descriptor rejects writes
+             */
             @Override
             public void write(int value) throws IOException {
                 throw new IOException("rejected");
@@ -310,6 +333,12 @@ class IsolatedConsoleAppenderTest {
     @DisplayName("Should stop writing to the console after the first write failure")
     void shouldDisableConsoleAfterFirstWriteFailure() {
         replaceField(appender, "errStream", new OutputStream() {
+            /**
+             * Rejects error output so repeated failures can be counted.
+             *
+             * @param value ignored output byte
+             * @throws IOException always because the simulated descriptor rejects writes
+             */
             @Override
             public void write(int value) throws IOException {
                 throw new IOException("rejected");
@@ -378,34 +407,61 @@ class IsolatedConsoleAppenderTest {
         private int startCount;
         private int stopCount;
 
+        /**
+         * Supplies the configured metadata before events are written.
+         *
+         * @return configured header bytes, or {@code null} for no header
+         */
         @Override
         public byte[] headerBytes() {
             return header;
         }
 
+        /**
+         * Counts an encoding request and supplies its configured payload.
+         *
+         * @param event logging event passed to the payload function
+         * @return payload bytes, which may be empty or {@code null}
+         */
         @Override
         public byte[] encode(ILoggingEvent event) {
             encodeCount++;
             return payload.apply(event);
         }
 
+        /**
+         * Supplies the configured metadata after the last event.
+         *
+         * @return configured footer bytes, or {@code null} for no footer
+         */
         @Override
         public byte[] footerBytes() {
             return footer;
         }
 
+        /**
+         * Counts a start request and enables this encoder.
+         */
         @Override
         public void start() {
             startCount++;
             started = true;
         }
 
+        /**
+         * Counts a stop request and disables this encoder.
+         */
         @Override
         public void stop() {
             stopCount++;
             started = false;
         }
 
+        /**
+         * Reports the encoder lifecycle state.
+         *
+         * @return {@code true} after start and before stop
+         */
         @Override
         public boolean isStarted() {
             return started;

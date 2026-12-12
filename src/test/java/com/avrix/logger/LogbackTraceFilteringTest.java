@@ -119,6 +119,11 @@ class LogbackTraceFilteringTest {
     private static final class CountingAppender extends AppenderBase<ILoggingEvent> {
         private final AtomicInteger count = new AtomicInteger();
 
+        /**
+         * Counts an event delivered to this appender.
+         *
+         * @param event delivered logging event
+         */
         @Override
         protected void append(ILoggingEvent event) {
             count.incrementAndGet();

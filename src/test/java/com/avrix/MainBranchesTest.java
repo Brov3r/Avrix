@@ -3,8 +3,10 @@ package com.avrix;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
+import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.net.URL;
@@ -23,7 +25,6 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.fail;
 
 /**
  * Branch-focused unit tests for {@link Main} reflection-safe behavior.
@@ -74,33 +75,70 @@ class MainBranchesTest {
         Path oldLog = Files.writeString(logDirectory.resolve("avrix-old.log"), "old");
         Files.setLastModifiedTime(oldLog, FileTime.from(Instant.now().minus(10, ChronoUnit.DAYS)));
 
-        Path processOutput = tempDir.resolve("main-access-probe.log");
-        Process process = new ProcessBuilder(
-                javaExecutable(),
-                "-Davrix.log.dir=" + logDirectory,
-                "-cp",
-                childClasspath(),
-                MainAccessProbe.class.getName()
-        ).redirectErrorStream(true)
-                .redirectOutput(processOutput.toFile())
-                .start();
-
-        boolean finished = process.waitFor(30, TimeUnit.SECONDS);
-        if (!finished) {
-            process.destroyForcibly();
-            fail("Main class access probe did not finish within 30 seconds");
-        }
-
-        String output = Files.exists(processOutput)
-                ? Files.readString(processOutput)
-                : "";
-        assertThat(process.exitValue())
-                .as("Main class access probe output:%n%s", output)
-                .isZero();
+        runProbe("main", logDirectory);
 
         try (var files = Files.list(logDirectory)) {
             List<String> names = files.map(path -> path.getFileName().toString()).toList();
             assertThat(names).containsExactly("avrix-old.log");
+        }
+        assertThat(Files.readString(oldLog)).isEqualTo("old");
+    }
+
+    @Test
+    @DisplayName("The logging sentinel must detect an explicitly initialized logger")
+    void shouldCreateSentinelWhenLoggingIsInitialized() throws Exception {
+        Path logDirectory = Files.createDirectories(tempDir.resolve("logs"));
+
+        runProbe("logger", logDirectory);
+
+        Path sentinel = logDirectory.resolve("initialized.log");
+        assertThat(sentinel).isRegularFile();
+        assertThat(Files.readString(sentinel)).isEqualTo("LOGGING_SENTINEL" + System.lineSeparator());
+    }
+
+    private Path loggingConfiguration() throws IOException {
+        return Files.writeString(tempDir.resolve("logback-sentinel.xml"), """
+                <configuration>
+                    <appender name="SENTINEL" class="ch.qos.logback.core.FileAppender">
+                        <file>${avrix.test.log.sentinel}</file>
+                        <encoder>
+                            <pattern>%msg%n</pattern>
+                        </encoder>
+                    </appender>
+                    <root level="INFO">
+                        <appender-ref ref="SENTINEL"/>
+                    </root>
+                </configuration>
+                """);
+    }
+
+    private void runProbe(String mode, Path logDirectory) throws Exception {
+        Path processOutput = tempDir.resolve(mode + "-probe.log");
+        Process process = new ProcessBuilder(
+                javaExecutable(),
+                "-Davrix.log.dir=" + logDirectory,
+                "-Davrix.test.log.sentinel=" + logDirectory.resolve("initialized.log"),
+                "-Dlogback.configurationFile=" + loggingConfiguration().toUri(),
+                "-cp",
+                childClasspath(),
+                MainAccessProbe.class.getName(),
+                mode
+        ).directory(tempDir.toFile())
+                .redirectErrorStream(true)
+                .redirectOutput(processOutput.toFile())
+                .start();
+        try {
+            process.getOutputStream().close();
+            assertThat(process.waitFor(30, TimeUnit.SECONDS))
+                    .as("The %s probe should finish within 30 seconds", mode).isTrue();
+            assertThat(process.exitValue())
+                    .as("Probe output:%n%s", Files.readString(processOutput)).isZero();
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+                assertThat(process.waitFor(5, TimeUnit.SECONDS))
+                        .as("The %s probe should terminate after cleanup", mode).isTrue();
+            }
         }
     }
 
@@ -152,7 +190,7 @@ class MainBranchesTest {
     }
 
     /**
-     * Loads {@link Main} without invoking its entrypoint.
+     * Loads {@link Main} or deliberately initializes logging in an isolated JVM.
      */
     public static final class MainAccessProbe {
 
@@ -160,13 +198,18 @@ class MainBranchesTest {
         }
 
         /**
-         * Class-loading probe entrypoint.
+         * Runs the class-loading check or the logging sentinel's positive control.
          *
-         * @param args unused
+         * @param args single mode selecting Main loading or explicit logger initialization
          * @throws ClassNotFoundException if Main cannot be loaded
+         * @throws IllegalArgumentException if the probe mode is not recognized
          */
         public static void main(String[] args) throws ClassNotFoundException {
-            Class.forName(Main.class.getName(), true, Main.class.getClassLoader());
+            switch (args[0]) {
+                case "main" -> Class.forName(Main.class.getName(), true, Main.class.getClassLoader());
+                case "logger" -> LoggerFactory.getLogger(MainAccessProbe.class).info("LOGGING_SENTINEL");
+                default -> throw new IllegalArgumentException("Unknown probe mode: " + args[0]);
+            }
         }
     }
 }

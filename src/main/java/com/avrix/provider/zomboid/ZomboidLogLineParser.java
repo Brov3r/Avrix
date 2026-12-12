@@ -15,11 +15,12 @@ import java.util.regex.Pattern;
 public final class ZomboidLogLineParser implements Consumer<String> {
 
     /**
-     * Regex pattern to match and extract components from a Zomboid log header.
+     * Matches the level and message in a Zomboid header.
+     * Possessive whitespace prevents expensive retries on long non-game whitespace runs.
      */
     private static final Pattern HEADER_PATTERN = Pattern.compile(
-            "^[ \t]*(?<lvl>LOG|INFO|ERROR|WARN|DEBUG|TRACE)\\s*:?\\s*(?:\\S+\\s+)?"
-                    + "(?:f:\\d+(?:,[^>]*)?\\s*)?(?:st:[^>]+\\s*)?(?:at\\s+\\S+\\s*)?"
+            "^[ \t]*+(?<lvl>LOG|INFO|ERROR|WARN|DEBUG|TRACE)\\s*+:?\\s*+(?:\\S++\\s++)?"
+                    + "(?:f:\\d++(?:,[^>]*+)?\\s*+)?(?:st:[^>]++\\s*+)?(?:at\\s++\\S+\\s*+)?"
                     + ">[ \t]?(?:\\d+\\s+)?(?<msg>.*)$"
     );
 
@@ -36,12 +37,16 @@ public final class ZomboidLogLineParser implements Consumer<String> {
     private static final Pattern SPACES_AROUND_ARROW_PATTERN =
             Pattern.compile("\\s+>\\s?");
 
+    private static final Pattern STACK_FRAME_PATTERN =
+            Pattern.compile("[\\w.$/]+\\.[\\w$<>]+\\([^)]*\\)|\\.\\.\\. \\d+ more");
+
     private final Consumer<String> errorSink;
     private final Consumer<String> warnSink;
     private final Consumer<String> infoSink;
     private final Consumer<String> debugSink;
     private final Consumer<String> traceSink;
     private final Consumer<String> fallbackSink;
+    private final boolean markStackContinuations;
 
     /**
      * Creates a new parser with the specified log level sinks.
@@ -52,6 +57,7 @@ public final class ZomboidLogLineParser implements Consumer<String> {
      * @param debugSink    consumer for DEBUG level messages
      * @param traceSink    consumer for TRACE level messages
      * @param fallbackSink consumer for unparsed or unrecognized messages
+     * @throws NullPointerException if any sink is null
      */
     public ZomboidLogLineParser(Consumer<String> errorSink,
                                 Consumer<String> warnSink,
@@ -59,12 +65,43 @@ public final class ZomboidLogLineParser implements Consumer<String> {
                                 Consumer<String> debugSink,
                                 Consumer<String> traceSink,
                                 Consumer<String> fallbackSink) {
+        this(errorSink, warnSink, infoSink, debugSink, traceSink, fallbackSink, false);
+    }
+
+    private ZomboidLogLineParser(Consumer<String> errorSink,
+                                Consumer<String> warnSink,
+                                Consumer<String> infoSink,
+                                Consumer<String> debugSink,
+                                Consumer<String> traceSink,
+                                Consumer<String> fallbackSink,
+                                boolean markStackContinuations) {
         this.errorSink = Objects.requireNonNull(errorSink, "errorSink must not be null");
         this.warnSink = Objects.requireNonNull(warnSink, "warnSink must not be null");
         this.infoSink = Objects.requireNonNull(infoSink, "infoSink must not be null");
         this.debugSink = Objects.requireNonNull(debugSink, "debugSink must not be null");
         this.traceSink = Objects.requireNonNull(traceSink, "traceSink must not be null");
         this.fallbackSink = Objects.requireNonNull(fallbackSink, "fallbackSink must not be null");
+        this.markStackContinuations = markStackContinuations;
+    }
+
+    /**
+     * Creates the provider's stack-marking adapter without changing the public legacy parser contract.
+     *
+     * @param errorSink error output
+     * @param warnSink warning output
+     * @param infoSink informational output
+     * @param debugSink debug output
+     * @param traceSink trace output
+     * @param fallbackSink unrecognized output
+     * @return parser adding only neutral stack continuation markers
+     */
+    static ZomboidLogLineParser forGameOutput(Consumer<String> errorSink,
+                                            Consumer<String> warnSink,
+                                            Consumer<String> infoSink,
+                                            Consumer<String> debugSink,
+                                            Consumer<String> traceSink,
+                                            Consumer<String> fallbackSink) {
+        return new ZomboidLogLineParser(errorSink, warnSink, infoSink, debugSink, traceSink, fallbackSink, true);
     }
 
     /**
@@ -85,7 +122,7 @@ public final class ZomboidLogLineParser implements Consumer<String> {
 
         Parsed parsed = parse(line);
         if (parsed == null) {
-            fallbackSink.accept(line);
+            fallbackSink.accept(withStackMarker(line));
             return;
         }
 
@@ -93,14 +130,27 @@ public final class ZomboidLogLineParser implements Consumer<String> {
             return;
         }
 
+        String message = withStackMarker(parsed.message());
         switch (parsed.level()) {
-            case ERROR -> errorSink.accept(parsed.message());
-            case WARN -> warnSink.accept(parsed.message());
-            case DEBUG -> debugSink.accept(parsed.message());
-            case TRACE -> traceSink.accept(parsed.message());
-            case INFO -> infoSink.accept(parsed.message());
-            default -> fallbackSink.accept(parsed.message());
+            case ERROR -> errorSink.accept(message);
+            case WARN -> warnSink.accept(message);
+            case DEBUG -> debugSink.accept(message);
+            case TRACE -> traceSink.accept(message);
+            case INFO -> infoSink.accept(message);
+            default -> fallbackSink.accept(message);
         }
+    }
+
+    private String withStackMarker(String message) {
+        if (!markStackContinuations) {
+            return message;
+        }
+        String stripped = message.stripLeading();
+        String frame = stripped.startsWith("at ") ? stripped.substring(3) : stripped;
+        boolean continuation = stripped.startsWith("Caused by:")
+                || stripped.startsWith("Suppressed:") || STACK_FRAME_PATTERN.matcher(frame).matches();
+        // Continuations remain immediately visible, including when a process exits between stack frames.
+        return continuation ? "[stack] " + message : message;
     }
 
     /**
@@ -110,6 +160,10 @@ public final class ZomboidLogLineParser implements Consumer<String> {
      * @return a {@link Parsed} record containing the level and message, or {@code null} if unrecognized
      */
     private static Parsed parse(String line) {
+        // Most intercepted plugin/tool output has no game header; do not run a header regex on it.
+        if (line.indexOf('>') < 0) {
+            return null;
+        }
         Matcher header = HEADER_PATTERN.matcher(line);
         if (!header.matches()) {
             return null;

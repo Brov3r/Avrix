@@ -58,6 +58,7 @@ class IsolatedConsoleAppenderBranchTest {
         if (appender.isStarted()) {
             appender.stop();
         }
+        context.stop();
     }
 
     @Test
@@ -77,24 +78,6 @@ class IsolatedConsoleAppenderBranchTest {
         assertThat(outText()).isEqualTo("TRACEDEBUGINFOWARN");
         assertThat(errText()).isEqualTo("ERROR");
         assertThat(encoder.encodeCount).isEqualTo(5);
-    }
-
-    @Test
-    @DisplayName("Should skip null and empty encoder output")
-    void shouldSkipNullAndEmptyEncoderOutput() {
-        appender.setEncoder(encoder);
-        appender.start();
-
-        encoder.payload = event -> null;
-        appender.append(event(Level.ERROR, "null payload"));
-
-        encoder.payload = event -> new byte[0];
-        appender.append(event(Level.ERROR, "empty payload"));
-
-        assertThat(encoder.encodeCount).isEqualTo(2);
-        assertThat(outText()).isEmpty();
-        assertThat(errText()).isEmpty();
-        assertThat(errorStatusMessages()).isEmpty();
     }
 
     @Test
@@ -141,10 +124,20 @@ class IsolatedConsoleAppenderBranchTest {
         appender.setEncoder(encoder);
         appender.start();
         replaceField(appender, "outStream", new OutputStream() {
+            /**
+             * Accepts and discards bytes so only flush fails.
+             *
+             * @param value ignored output byte
+             */
             @Override
             public void write(int value) {
             }
 
+            /**
+             * Simulates an unavailable descriptor during shutdown.
+             *
+             * @throws IOException always because the simulated descriptor cannot flush
+             */
             @Override
             public void flush() throws IOException {
                 throw new IOException("flush failure");
@@ -165,6 +158,12 @@ class IsolatedConsoleAppenderBranchTest {
         encoder.header = "HEAD".getBytes(StandardCharsets.UTF_8);
         appender.setEncoder(encoder);
         replaceField(appender, "outStream", new OutputStream() {
+            /**
+             * Rejects the encoder header during appender startup.
+             *
+             * @param value ignored output byte
+             * @throws IOException always because metadata cannot be written
+             */
             @Override
             public void write(int value) throws IOException {
                 throw new IOException("write failure");
@@ -180,27 +179,17 @@ class IsolatedConsoleAppenderBranchTest {
     }
 
     @Test
-    @DisplayName("Should write encoder header on start and footer on stop")
-    void shouldWriteHeaderAndFooter() {
-        encoder.header = "HEAD".getBytes(StandardCharsets.UTF_8);
-        encoder.footer = "FOOT".getBytes(StandardCharsets.UTF_8);
-        appender.setEncoder(encoder);
-
-        appender.start();
-        assertThat(outText()).isEqualTo("HEAD");
-
-        appender.stop();
-
-        assertThat(outText()).isEqualTo("HEADFOOT");
-        assertThat(encoder.stopCount).isEqualTo(1);
-    }
-
-    @Test
     @DisplayName("Should report a write failure during append")
     void shouldReportWriteFailureDuringAppend() {
         appender.setEncoder(encoder);
         appender.start();
         replaceField(appender, "errStream", new OutputStream() {
+            /**
+             * Rejects an error event sent to the isolated error descriptor.
+             *
+             * @param value ignored output byte
+             * @throws IOException always because the simulated descriptor rejects writes
+             */
             @Override
             public void write(int value) throws IOException {
                 throw new IOException("write failure");
@@ -213,22 +202,6 @@ class IsolatedConsoleAppenderBranchTest {
         assertThat(errorStatusMessages())
                 .anySatisfy(message -> assertThat(message)
                         .contains("Failed to write log event directly to isolated console descriptors"));
-    }
-
-    @Test
-    @DisplayName("Should fall back to WARN for null, blank, and invalid error levels")
-    void shouldFallBackToWarnForInvalidErrorLevels() {
-        appender.setErrorLevel("ERROR");
-        appender.setErrorLevel(null);
-        assertThat(appender.getErrorLevel()).isEqualTo("WARN");
-
-        appender.setErrorLevel("ERROR");
-        appender.setErrorLevel("   ");
-        assertThat(appender.getErrorLevel()).isEqualTo("WARN");
-
-        appender.setErrorLevel("ERROR");
-        appender.setErrorLevel("NOT_A_LEVEL");
-        assertThat(appender.getErrorLevel()).isEqualTo("WARN");
     }
 
     private LoggingEvent event(Level level, String message) {
@@ -268,41 +241,67 @@ class IsolatedConsoleAppenderBranchTest {
     private static final class StubEncoder extends ContextAwareBase implements Encoder<ILoggingEvent> {
 
         private byte[] header;
-        private byte[] footer;
         private Function<ILoggingEvent, byte[]> payload = event -> null;
         private boolean started;
         private int encodeCount;
         private int startCount;
         private int stopCount;
 
+        /**
+         * Supplies the configured startup metadata.
+         *
+         * @return configured header bytes, or {@code null} for no header
+         */
         @Override
         public byte[] headerBytes() {
             return header;
         }
 
+        /**
+         * Counts an encoding request and supplies its configured payload.
+         *
+         * @param event logging event passed to the payload function
+         * @return payload bytes, which may be empty or {@code null}
+         */
         @Override
         public byte[] encode(ILoggingEvent event) {
             encodeCount++;
             return payload.apply(event);
         }
 
+        /**
+         * Supplies no metadata during shutdown.
+         *
+         * @return {@code null} because this fixture has no footer
+         */
         @Override
         public byte[] footerBytes() {
-            return footer;
+            return null;
         }
 
+        /**
+         * Counts a start request and enables this encoder.
+         */
         @Override
         public void start() {
             startCount++;
             started = true;
         }
 
+        /**
+         * Counts a stop request and disables this encoder.
+         */
         @Override
         public void stop() {
             stopCount++;
             started = false;
         }
 
+        /**
+         * Reports the encoder lifecycle state.
+         *
+         * @return {@code true} after start and before stop
+         */
         @Override
         public boolean isStarted() {
             return started;

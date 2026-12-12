@@ -12,24 +12,22 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verifies that {@link LineReadingOutputStream} has no maximum line length and keeps the grown buffer.
- * <p>
- * The checks characterize the current memory behavior: a long delimiter-free line allocates a larger backing array,
- * and the array is never shrunk after the line is emitted.
+ * Verifies bounded accumulation and lossless chunk delivery before a long line reaches its delimiter.
  */
-@DisplayName("LineReadingOutputStream unbounded buffer verification")
+@DisplayName("LineReadingOutputStream bounded buffer verification")
 class LineReadingOutputStreamBufferTest {
 
     private static final int INITIAL_CAPACITY = 256;
     private static final int LINE_BYTES = 10 * 1024 * 1024;
     private static final int CHUNK_BYTES = 64 * 1024;
-    private static final int MAX_RETAINED_CAPACITY = 1024 * 1024;
+    private static final int MAX_BUFFERED_CHARACTERS = 512 * 1024;
+    private static final int MAX_BUFFERED_BYTES = 1024 * 1024;
 
     @Test
-    @DisplayName("A long line does not retain the grown buffer after it is emitted")
-    void longLineDoesNotRetainGrownBuffer() throws Exception {
+    @DisplayName("A long line is emitted losslessly in bounded chunks before its delimiter")
+    void longLineIsEmittedInBoundedChunks() throws Exception {
         List<String> lines = new ArrayList<>();
-        LineReadingOutputStream stream = new LineReadingOutputStream(lines::add, StandardCharsets.UTF_8);
+        LineReadingOutputStream stream = new LineReadingOutputStream(lines::add, StandardCharsets.UTF_8, false);
 
         assertThat(capacity(stream)).isEqualTo(INITIAL_CAPACITY);
 
@@ -37,27 +35,29 @@ class LineReadingOutputStreamBufferTest {
         Arrays.fill(chunk, (byte) 'a');
         for (int written = 0; written < LINE_BYTES; written += CHUNK_BYTES) {
             stream.write(chunk, 0, Math.min(CHUNK_BYTES, LINE_BYTES - written));
+            assertThat(count(stream)).isLessThan(MAX_BUFFERED_BYTES);
+            assertThat(capacity(stream)).isLessThanOrEqualTo(MAX_BUFFERED_BYTES + 2);
         }
 
-        int peakCapacity = capacity(stream);
-        assertThat(count(stream)).isEqualTo(LINE_BYTES);
-        assertThat(peakCapacity).isGreaterThanOrEqualTo(LINE_BYTES);
-        assertThat(lines).isEmpty();
+        assertThat(lines.size()).isGreaterThan(1);
+        assertThat(lines).allSatisfy(line -> assertThat(line).isNotEmpty()
+                .hasSizeLessThanOrEqualTo(MAX_BUFFERED_CHARACTERS));
+        assertThat(String.join("", lines)).isEqualTo("a".repeat(LINE_BYTES));
+        int chunks = lines.size();
 
         stream.write('\n');
 
-        assertThat(lines).singleElement().satisfies(line -> assertThat(line).hasSize(LINE_BYTES));
+        assertThat(lines).hasSize(chunks);
         assertThat(count(stream)).isZero();
-        assertThat(capacity(stream))
-                .as("buffer capacity retained after the line was emitted")
-                .isLessThanOrEqualTo(MAX_RETAINED_CAPACITY);
+        assertThat(capacity(stream)).isEqualTo(INITIAL_CAPACITY);
 
         lines.clear();
         stream.write("tiny".getBytes(StandardCharsets.UTF_8));
         stream.write('\n');
+        stream.close();
 
         assertThat(lines).containsExactly("tiny");
-        assertThat(capacity(stream)).isLessThanOrEqualTo(MAX_RETAINED_CAPACITY);
+        assertThat(capacity(stream)).isEqualTo(INITIAL_CAPACITY);
     }
 
     private static int capacity(LineReadingOutputStream stream) throws Exception {

@@ -319,14 +319,16 @@ class LineReadingOutputStreamTest {
     }
 
     @Test
-    @DisplayName("Should handle long lines without retaining an oversized buffer")
+    @DisplayName("Should split one large write losslessly without retaining an oversized buffer")
     void shouldNotRetainOversizedBufferForLongLines() throws Exception {
         String longLine = "x".repeat(2 * 1024 * 1024);
         LineReadingOutputStream stream = new LineReadingOutputStream(lines::add);
 
         stream.write((longLine + "\n").getBytes(StandardCharsets.UTF_8));
 
-        assertThat(lines).containsExactly(longLine);
+        assertThat(lines.size()).isGreaterThan(1);
+        assertThat(lines).allSatisfy(line -> assertThat(line).isNotEmpty());
+        assertThat(String.join("", lines)).isEqualTo(longLine);
         assertThat(bufferCapacity(stream)).isLessThanOrEqualTo(1024 * 1024);
     }
 

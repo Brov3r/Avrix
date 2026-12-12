@@ -40,8 +40,9 @@ public final class LogRetention {
      * Deletes expired per-launch log files and enforces the total size cap.
      * <p>
      * Missing or unreadable log directories are ignored, and individual deletion failures do not stop cleanup. The
-     * newest log file is always preserved, even when it alone exceeds the size cap. Callers that need retention before
-     * logging should invoke this method before creating the first SLF4J logger.
+     * newest file remaining after age-based cleanup is preserved by size-based cleanup, even when it alone exceeds
+     * the size cap. Age-based cleanup may remove every expired file. Callers that need retention before logging
+     * should invoke this method before creating the first SLF4J logger.
      */
     public static void cleanup() {
         try {
@@ -53,8 +54,9 @@ public final class LogRetention {
 
     /**
      * Applies retention to an explicit log directory.
+     * Age-based cleanup may delete every expired file; size-based cleanup preserves the newest remaining file.
      *
-     * @param logDirectory      directory to scan
+     * @param logDirectory      directory to scan; null or a non-directory path skips cleanup
      * @param maxHistoryDays    maximum file age in days; non-positive disables age-based deletion
      * @param totalSizeCapBytes maximum combined size of all log files; non-positive disables size-based deletion
      */

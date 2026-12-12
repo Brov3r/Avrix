@@ -1,6 +1,10 @@
 <configuration>
-    <!-- Logback 1.6.x prints every status event from OnErrorConsoleStatusListener, not only errors. -->
-    <statusListener class="ch.qos.logback.core.status.NopStatusListener"/>
+    <!-- Backend failures bypass redirected streams; routine startup statuses remain quiet. -->
+    <statusListener class="com.avrix.logger.BackendStatusListener"/>
+
+    <define name="ROOT_LEVEL" class="com.avrix.logger.ConsoleRootLevel">
+        <consoleLevel>${console.level:-INFO}</consoleLevel>
+    </define>
 
     <timestamp key="startTs" datePattern="yyyy-MM-dd_HH-mm-ss-SSS"/>
     <property name="LOG_DIR" value="${avrix.log.dir:-./logs}"/>
@@ -35,7 +39,7 @@
         </encoder>
     </appender>
 
-    <root level="DEBUG">
+    <root level="${ROOT_LEVEL}">
         <appender-ref ref="ISOLATED_CONSOLE"/>
         <appender-ref ref="FILE"/>
     </root>
