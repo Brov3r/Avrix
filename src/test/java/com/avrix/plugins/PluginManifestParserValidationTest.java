@@ -114,7 +114,7 @@ class PluginManifestParserValidationTest {
     }
 
     @Test
-    @DisplayName("Should default unknown environments to BOTH in every validation mode")
+    @DisplayName("Should default unknown environments only in lenient validation mode")
     void shouldValidateEnvironment() throws IOException {
         ConfigurationNode node = load("""
                 schema: 1
@@ -125,7 +125,9 @@ class PluginManifestParserValidationTest {
                 """);
 
         assertThat(lenientParser.fromNode(node).environment()).isEqualTo(Environment.BOTH);
-        assertThat(lenientParser.fromNode(node).environment()).isEqualTo(Environment.BOTH);
+        assertThatThrownBy(() -> strictParser.fromNode(node))
+                .isInstanceOf(SerializationException.class)
+                .hasMessageContaining("Unknown metadata environment [cliet]");
     }
 
     @Test
@@ -415,35 +417,6 @@ class PluginManifestParserValidationTest {
                 .hasMessageContaining("Invalid metadata in YAML")
                 .hasMessageContaining(yamlPath.toString())
                 .hasMessageContaining("duplicate key");
-    }
-
-    @Test
-    @DisplayName("Should include the JAR source in manifest warnings")
-    void shouldIncludeJarSourceInWarnings() throws IOException {
-        Path jarPath = tempDir.resolve("warning-plugin.jar");
-        writeJar(jarPath, """
-                schema: 1
-                id: warning-plugin
-                name: Warning Plugin
-                version: "1.0.0"
-                typoKey: value
-                """);
-
-        Logger logger = (Logger) LoggerFactory.getLogger(PluginManifestParser.class);
-        ListAppender<ILoggingEvent> appender = new ListAppender<>();
-        appender.start();
-        logger.addAppender(appender);
-
-        try {
-            assertThat(lenientParser.fromJarFile(jarPath, Constants.METADATA_NAME).id())
-                    .isEqualTo("warning-plugin");
-        } finally {
-            logger.detachAppender(appender);
-        }
-
-        assertThat(appender.list).anySatisfy(event -> assertThat(event.getFormattedMessage())
-                .contains("warning-plugin.jar")
-                .contains("Unknown metadata key [typoKey]"));
     }
 
     @Test

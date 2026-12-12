@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -69,7 +71,7 @@ public class ResourceExtractionLinkTest {
         Path archive = directory.resolve("plugin.jar");
         try (var output = new JarOutputStream(Files.newOutputStream(archive))) {
             output.putNextEntry(new JarEntry("assets/link/new-directory/file.txt"));
-            output.write("resource".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            output.write("resource".getBytes(StandardCharsets.UTF_8));
             output.closeEntry();
         }
         return new PluginData(archive, null, null, new Metadata.Builder()
@@ -87,7 +89,7 @@ public class ResourceExtractionLinkTest {
         try {
             assertThat(process.waitFor(10, TimeUnit.SECONDS)).isTrue();
             assertThat(process.exitValue()).withFailMessage(new String(Files.readAllBytes(output),
-                    java.nio.charset.Charset.defaultCharset())).isZero();
+                    Charset.defaultCharset())).isZero();
         } finally {
             process.destroyForcibly();
         }

@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.ArrayDeque;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -63,6 +64,9 @@ public final class DependencyResolver {
 
     /**
      * Resolves the dependency graph and returns a deterministic user plugin load order.
+     * <p>
+     * Wildcard ordering yields to transitive dependencies and explicit ordering rules. Wildcard edges are considered
+     * in identifier order and are omitted when they would introduce a cycle; explicit cycles remain errors.
      *
      * @param candidates candidate plugin descriptors, including core descriptors
      * @return ordered list of user plugins, with core descriptors omitted
@@ -110,61 +114,8 @@ public final class DependencyResolver {
             }
 
             for (Map.Entry<String, String> dependency : meta.dependencies().entrySet()) {
-                String requiredId = dependency.getKey();
-                String constraint = dependency.getValue();
-
-                if (currentId.equals(requiredId)) {
-                    throw new ResolutionFailure(
-                            Set.of(currentId),
-                            "Plugin [%s] cannot depend on itself".formatted(currentId)
-                    );
-                }
-
-                try {
-                    SemVerConstraints.validate(constraint);
-                } catch (IllegalArgumentException e) {
-                    throw new ResolutionFailure(Set.of(currentId),
-                            "Invalid version constraint in plugin [%s] for dependency [%s]: %s"
-                                    .formatted(currentId, requiredId, e.getMessage()),
-                            e
-                    );
-                }
-
-                Metadata requiredMeta = registry.get(requiredId);
-
-                if (requiredMeta == null) {
-                    throw new ResolutionFailure(Set.of(currentId),
-                            "Plugin [%s] depends on missing component [%s]".formatted(currentId, requiredId)
-                    );
-                }
-
-                Version actualVersion;
-                try {
-                    actualVersion = Version.parse(requiredMeta.version());
-                } catch (Exception e) {
-                    throw new ResolutionFailure(Set.of(currentId),
-                            "Invalid version [%s] declared by plugin [%s] required by plugin [%s]"
-                                    .formatted(requiredMeta.version(), requiredMeta.id(), currentId), e
-                    );
-                }
-
-                boolean satisfies;
-                try {
-                    satisfies = actualVersion.satisfies(constraint);
-                } catch (Exception e) {
-                    throw new ResolutionFailure(Set.of(currentId),
-                            "Invalid version constraint in plugin [%s] for dependency [%s]: %s"
-                                    .formatted(currentId, requiredId, e.getMessage()), e
-                    );
-                }
-
-                if (!satisfies) {
-                    throw new ResolutionFailure(Set.of(currentId),
-                            "Plugin [%s] requires [%s] matching [%s], but found version [%s]"
-                                    .formatted(currentId, requiredId, constraint, requiredMeta.version())
-                    );
-                }
-
+                Metadata requiredMeta = validateDependency(
+                        meta, dependency.getKey(), dependency.getValue(), registry);
                 adjacencyList.get(requiredMeta.id()).add(currentId);
             }
 
@@ -205,53 +156,7 @@ public final class DependencyResolver {
             }
         }
 
-        for (String currentId : wildcardBeforePlugins) {
-            Metadata currentMeta = registry.get(currentId);
-            for (String otherId : registry.keySet()) {
-                if (otherId.equals(currentId)) {
-                    continue;
-                }
-                if (currentMeta.dependencies().containsKey(otherId)) {
-                    continue;
-                }
-                if (currentMeta.loadAfter().contains(otherId)) {
-                    continue;
-                }
-                Metadata otherMeta = registry.get(otherId);
-                if (otherMeta.loadBefore().contains(currentId)) {
-                    continue;
-                }
-                if (wildcardBeforePlugins.contains(otherId) && adjacencyList.get(otherId).contains(currentId)) {
-                    continue;
-                }
-
-                adjacencyList.get(currentId).add(otherId);
-            }
-        }
-
-        for (String currentId : wildcardAfterPlugins) {
-            Metadata currentMeta = registry.get(currentId);
-            for (String otherId : registry.keySet()) {
-                if (otherId.equals(currentId)) {
-                    continue;
-                }
-                Metadata otherMeta = registry.get(otherId);
-                if (otherMeta.dependencies().containsKey(currentId)) {
-                    continue;
-                }
-                if (otherMeta.loadAfter().contains(currentId)) {
-                    continue;
-                }
-                if (currentMeta.loadBefore().contains(otherId)) {
-                    continue;
-                }
-                if (wildcardAfterPlugins.contains(otherId) && adjacencyList.get(currentId).contains(otherId)) {
-                    continue;
-                }
-
-                adjacencyList.get(otherId).add(currentId);
-            }
-        }
+        applyWildcardOrdering(adjacencyList, wildcardBeforePlugins, wildcardAfterPlugins);
 
         Map<String, Integer> inDegrees = new HashMap<>();
         for (String id : registry.keySet()) {
@@ -318,7 +223,12 @@ public final class DependencyResolver {
      * Resolves the load order after excluding invalid plugins and their unavailable hard dependents.
      * <p>
      * Duplicate user IDs and cycle members are excluded entirely. Soft ordering references to excluded plugins
-     * do not prevent otherwise valid plugins from loading. Core descriptors are retained.
+     * do not prevent otherwise valid plugins from loading. One core occurrence per identifier is retained, preferring
+     * the registered instance and otherwise accepting an equal copy. Additional equal copies are reported as
+     * duplicates.
+     * <p>
+     * Missing hard dependencies are propagated without rebuilding the graph for every excluded dependent. Each
+     * failure describes the immediate dependency that is unavailable when that descriptor is excluded.
      *
      * @param candidates candidate descriptors, including the core descriptors supplied to this resolver
      * @param failures consumer receiving a failure for each excluded user descriptor
@@ -330,12 +240,17 @@ public final class DependencyResolver {
         Objects.requireNonNull(candidates, "Candidates list cannot be null");
         Objects.requireNonNull(failures, "Failure consumer cannot be null");
         List<Metadata> remaining = new ArrayList<>(candidates);
+        Map<String, Metadata> protectedCoreDescriptors = selectCoreDescriptors(remaining);
         while (true) {
             try {
                 return resolve(remaining);
             } catch (ResolutionFailure failure) {
+                Set<String> retainedCoreIds = new HashSet<>();
                 boolean removed = remaining.removeIf(meta -> {
-                    if (!failure.pluginIds.contains(meta.id()) || corePlugins.contains(meta)) {
+                    if (!failure.pluginIds.contains(meta.id())) {
+                        return false;
+                    }
+                    if (protectedCoreDescriptors.get(meta.id()) == meta && retainedCoreIds.add(meta.id())) {
                         return false;
                     }
                     failures.accept(PluginLoadResult.failed(meta.id(), failure));
@@ -344,8 +259,272 @@ public final class DependencyResolver {
                 if (!removed) {
                     throw failure;
                 }
+                if (failure.missingDependency) {
+                    excludeUnavailableDependents(remaining, protectedCoreDescriptors, failures);
+                }
             }
         }
+    }
+
+    /**
+     * Validates one hard dependency against the current registry.
+     *
+     * @param meta descriptor requiring the dependency
+     * @param requiredId required component identifier
+     * @param constraint version range required by the descriptor
+     * @param registry components available for dependency validation
+     * @return the compatible required descriptor
+     * @throws ResolutionFailure if the dependency is invalid, missing, or incompatible
+     */
+    private static Metadata validateDependency(
+            Metadata meta,
+            String requiredId,
+            String constraint,
+            Map<String, Metadata> registry
+    ) {
+        String currentId = meta.id();
+        if (currentId.equals(requiredId)) {
+            throw new ResolutionFailure(
+                    Set.of(currentId),
+                    "Plugin [%s] cannot depend on itself".formatted(currentId)
+            );
+        }
+        try {
+            SemVerConstraints.validate(constraint);
+        } catch (IllegalArgumentException e) {
+            throw new ResolutionFailure(Set.of(currentId),
+                    "Invalid version constraint in plugin [%s] for dependency [%s]: %s"
+                            .formatted(currentId, requiredId, e.getMessage()), e
+            );
+        }
+        Metadata requiredMeta = registry.get(requiredId);
+        if (requiredMeta == null) {
+            throw new ResolutionFailure(Set.of(currentId),
+                    "Plugin [%s] depends on missing component [%s]".formatted(currentId, requiredId), null, true
+            );
+        }
+        Version actualVersion;
+        try {
+            actualVersion = Version.parse(requiredMeta.version());
+        } catch (Exception e) {
+            throw new ResolutionFailure(Set.of(currentId),
+                    "Invalid version [%s] declared by plugin [%s] required by plugin [%s]"
+                            .formatted(requiredMeta.version(), requiredMeta.id(), currentId), e
+            );
+        }
+        boolean satisfies;
+        try {
+            satisfies = actualVersion.satisfies(constraint);
+        } catch (Exception e) {
+            throw new ResolutionFailure(Set.of(currentId),
+                    "Invalid version constraint in plugin [%s] for dependency [%s]: %s"
+                            .formatted(currentId, requiredId, e.getMessage()), e
+            );
+        }
+        if (!satisfies) {
+            throw new ResolutionFailure(Set.of(currentId),
+                    "Plugin [%s] requires [%s] matching [%s], but found version [%s]"
+                            .formatted(currentId, requiredId, constraint, requiredMeta.version())
+            );
+        }
+        return requiredMeta;
+    }
+
+    /**
+     * Excludes a missing-dependency cascade while preserving validation and protected-core precedence.
+     *
+     * @param remaining unique descriptors after a missing-dependency failure has been removed
+     * @param protectedCoreDescriptors selected core instances that must not be excluded
+     * @param failures consumer receiving a fresh immediate cause for each excluded descriptor
+     */
+    private static void excludeUnavailableDependents(
+            List<Metadata> remaining,
+            Map<String, Metadata> protectedCoreDescriptors,
+            Consumer<PluginLoadResult> failures
+    ) {
+        Map<String, Metadata> registry = new HashMap<>();
+        Map<String, List<String>> dependents = new HashMap<>();
+        for (Metadata meta : remaining) {
+            registry.put(meta.id(), meta);
+            for (String requiredId : meta.dependencies().keySet()) {
+                dependents.computeIfAbsent(requiredId, key -> new ArrayList<>()).add(meta.id());
+            }
+        }
+        // The first pass preserves earlier validation failures; only invalidated dependents are revisited.
+        Queue<String> pending = new PriorityQueue<>(registry.keySet());
+        Set<String> scheduled = new HashSet<>(registry.keySet());
+        while (!pending.isEmpty()) {
+            String id = pending.poll();
+            scheduled.remove(id);
+            Metadata meta = registry.get(id);
+            if (meta.loadBefore().contains("*") && meta.loadAfter().contains("*")) {
+                break;
+            }
+            try {
+                for (Map.Entry<String, String> dependency : meta.dependencies().entrySet()) {
+                    validateDependency(meta, dependency.getKey(), dependency.getValue(), registry);
+                }
+            } catch (ResolutionFailure failure) {
+                if (!failure.missingDependency || protectedCoreDescriptors.get(id) == meta) {
+                    break;
+                }
+                registry.remove(id);
+                failures.accept(PluginLoadResult.failed(id, failure));
+                for (String dependent : dependents.getOrDefault(id, List.of())) {
+                    if (registry.containsKey(dependent) && scheduled.add(dependent)) {
+                        pending.add(dependent);
+                    }
+                }
+                continue;
+            }
+            // Other validation failures must retain their normal diagnostics before later missing-dependency failures.
+            if (meta.loadAfter().contains(id) || meta.loadBefore().contains(id)) {
+                break;
+            }
+        }
+        remaining.removeIf(meta -> !registry.containsKey(meta.id()));
+    }
+
+    /**
+     * Adds wildcard edges without reversing any path already required by the graph.
+     * <p>
+     * Ancestor masks are updated once per wildcard batch, including paths introduced by earlier batches. The masks
+     * use at most a quadratic number of bits and are only built when wildcard ordering is requested.
+     *
+     * @param graph dependency and explicit-order edges, updated with compatible wildcard edges
+     * @param beforePlugins wildcard-before identifiers in deterministic order
+     * @param afterPlugins wildcard-after identifiers in deterministic order
+     */
+    private static void applyWildcardOrdering(
+            Map<String, Set<String>> graph,
+            Set<String> beforePlugins,
+            Set<String> afterPlugins
+    ) {
+        if (beforePlugins.isEmpty() && afterPlugins.isEmpty()) {
+            return;
+        }
+
+        Map<String, Integer> positions = new HashMap<>();
+        for (String id : graph.keySet()) {
+            positions.put(id, positions.size());
+        }
+        Map<String, BitSet> ancestors = collectAncestors(graph, positions);
+        if (ancestors == null) {
+            // Explicit cycles must be diagnosed without recruiting unrelated plugins through wildcard edges.
+            return;
+        }
+
+        for (String currentId : beforePlugins) {
+            int currentPosition = positions.get(currentId);
+            BitSet currentAncestors = ancestors.get(currentId);
+            BitSet targets = new BitSet();
+            for (String otherId : graph.keySet()) {
+                int otherPosition = positions.get(otherId);
+                if (!otherId.equals(currentId) && !currentAncestors.get(otherPosition)) {
+                    graph.get(currentId).add(otherId);
+                    targets.set(otherPosition);
+                }
+            }
+
+            // A batch with one source cannot create new ancestors of that source.
+            for (Map.Entry<String, BitSet> entry : ancestors.entrySet()) {
+                BitSet predecessors = entry.getValue();
+                if (targets.get(positions.get(entry.getKey())) || predecessors.intersects(targets)) {
+                    predecessors.or(currentAncestors);
+                    predecessors.set(currentPosition);
+                }
+            }
+        }
+
+        for (String currentId : afterPlugins) {
+            int currentPosition = positions.get(currentId);
+            BitSet addedAncestors = new BitSet();
+            for (String otherId : graph.keySet()) {
+                BitSet otherAncestors = ancestors.get(otherId);
+                if (!otherId.equals(currentId) && !otherAncestors.get(currentPosition)) {
+                    graph.get(otherId).add(currentId);
+                    addedAncestors.or(otherAncestors);
+                    addedAncestors.set(positions.get(otherId));
+                }
+            }
+
+            // A batch with one destination only changes that destination and its existing descendants.
+            for (Map.Entry<String, BitSet> entry : ancestors.entrySet()) {
+                BitSet predecessors = entry.getValue();
+                if (entry.getKey().equals(currentId) || predecessors.get(currentPosition)) {
+                    predecessors.or(addedAncestors);
+                }
+            }
+        }
+    }
+
+    /**
+     * Collects transitive ancestors in a topological pass without a graph traversal for each wildcard pair.
+     *
+     * @param graph dependency and explicit-order edges before wildcard expansion
+     * @param positions bit positions assigned to graph identifiers
+     * @return ancestor masks, or {@code null} if the explicit graph contains a cycle
+     */
+    private static Map<String, BitSet> collectAncestors(
+            Map<String, Set<String>> graph,
+            Map<String, Integer> positions
+    ) {
+        Map<String, BitSet> ancestors = new HashMap<>();
+        Map<String, Integer> inDegrees = new HashMap<>();
+        for (String id : graph.keySet()) {
+            ancestors.put(id, new BitSet());
+            inDegrees.put(id, 0);
+        }
+        for (Set<String> outgoing : graph.values()) {
+            for (String target : outgoing) {
+                inDegrees.put(target, inDegrees.get(target) + 1);
+            }
+        }
+        ArrayDeque<String> pending = new ArrayDeque<>();
+        for (String id : graph.keySet()) {
+            if (inDegrees.get(id) == 0) {
+                pending.addLast(id);
+            }
+        }
+
+        int visited = 0;
+        while (!pending.isEmpty()) {
+            String id = pending.removeFirst();
+            visited++;
+            for (String target : graph.get(id)) {
+                BitSet targetAncestors = ancestors.get(target);
+                targetAncestors.or(ancestors.get(id));
+                targetAncestors.set(positions.get(id));
+                int remainingDegree = inDegrees.get(target) - 1;
+                inDegrees.put(target, remainingDegree);
+                if (remainingDegree == 0) {
+                    pending.addLast(target);
+                }
+            }
+        }
+        return visited == graph.size() ? ancestors : null;
+    }
+
+    /**
+     * Selects at most one protected core descriptor per identifier from the supplied candidates.
+     *
+     * @param candidates descriptors that may contain canonical core instances, equal copies, and user duplicates
+     * @return selected instances, preferring registration identity over value equality
+     */
+    private Map<String, Metadata> selectCoreDescriptors(List<Metadata> candidates) {
+        Map<String, Metadata> selected = new HashMap<>();
+        for (Metadata core : corePlugins) {
+            for (Metadata candidate : candidates) {
+                if (candidate == core) {
+                    selected.put(core.id(), candidate);
+                    break;
+                }
+                if (candidate.equals(core)) {
+                    selected.putIfAbsent(core.id(), candidate);
+                }
+            }
+        }
+        return selected;
     }
 
     private static boolean reachesItself(String start, Map<String, Set<String>> graph) {
@@ -365,14 +544,25 @@ public final class DependencyResolver {
 
     private static final class ResolutionFailure extends IllegalStateException {
         private final Set<String> pluginIds;
+        private final boolean missingDependency;
 
         private ResolutionFailure(Set<String> pluginIds, String message) {
             this(pluginIds, message, null);
         }
 
         private ResolutionFailure(Set<String> pluginIds, String message, Throwable cause) {
+            this(pluginIds, message, cause, false);
+        }
+
+        private ResolutionFailure(
+                Set<String> pluginIds,
+                String message,
+                Throwable cause,
+                boolean missingDependency
+        ) {
             super(message, cause);
             this.pluginIds = Set.copyOf(pluginIds);
+            this.missingDependency = missingDependency;
         }
     }
 

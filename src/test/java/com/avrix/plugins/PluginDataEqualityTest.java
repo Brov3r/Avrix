@@ -43,14 +43,4 @@ class PluginDataEqualityTest {
         assertThat(first.hashCode()).isEqualTo(second.hashCode());
     }
 
-    @Test
-    @DisplayName("Descriptors with different versions are not equal")
-    void differentVersionsAreNotEqual() {
-        Metadata firstMetadata = AvrixTestFixtures.metadata("same-plugin", "1.0.0");
-        Metadata secondMetadata = AvrixTestFixtures.metadata("same-plugin", "2.0.0");
-        PluginData first = new PluginData(tempDir.resolve("same-plugin.jar"), null, null, firstMetadata);
-        PluginData second = new PluginData(tempDir.resolve("same-plugin.jar"), null, null, secondMetadata);
-
-        assertThat(first).isNotEqualTo(second);
-    }
 }

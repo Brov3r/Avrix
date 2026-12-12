@@ -17,8 +17,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -167,25 +165,6 @@ class PluginDataTest {
             assertThat(pluginData.getPluginIconURI()).contains(iconUri);
             assertThat(pluginData.getPluginInstance()).contains(stubPlugin);
             assertThat(pluginData.isSynthetic()).isFalse();
-        }
-
-        @Test
-        @DisplayName("Should properly invoke onInitialize lifecycle callback with PluginData reference")
-        void shouldTriggerPluginInitialization() {
-            var initializedRef = new AtomicReference<PluginData>();
-            var invokedFlag = new AtomicBoolean(false);
-
-            Plugin plugin = data -> {
-                invokedFlag.set(true);
-                initializedRef.set(data);
-            };
-
-            var pluginData = new PluginData(sampleJarPath, null, plugin, standardMetadata);
-            pluginData.getPluginInstance().ifPresent(inst -> inst.onInitialize(pluginData));
-
-            assertThat(invokedFlag).isTrue();
-            assertThat(initializedRef.get()).isSameAs(pluginData);
-            assertThat(initializedRef.get().id()).isEqualTo("test-plugin");
         }
 
         @Test

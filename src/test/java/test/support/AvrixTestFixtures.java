@@ -166,64 +166,127 @@ public final class AvrixTestFixtures {
             this.root = root;
         }
 
+        /**
+         * Accepts initialization without preparing a game runtime.
+         */
         @Override
         public void init() {
         }
 
+        /**
+         * Accepts a launch request without starting a game.
+         *
+         * @param args launch arguments, unused by this fixture
+         */
         @Override
         public void launch(String[] args) {
         }
 
+        /**
+         * Returns the fixture's launch arguments.
+         *
+         * @return an empty argument array
+         */
         @Override
         public String[] getLaunchArgs() {
             return new String[0];
         }
 
+        /**
+         * Returns the fixture game's display name.
+         *
+         * @return {@code Verification Game}
+         */
         @Override
         public String getName() {
             return "Verification Game";
         }
 
+        /**
+         * Returns the fixture game's identifier.
+         *
+         * @return {@code verify-game}
+         */
         @Override
         public String getId() {
             return "verify-game";
         }
 
+        /**
+         * Returns the fixture game's authors.
+         *
+         * @return a list containing {@code verifier}
+         */
         @Override
         public List<String> getAuthors() {
             return List.of("verifier");
         }
 
+        /**
+         * Returns the fixture game's license.
+         *
+         * @return {@code UNLICENSED}
+         */
         @Override
         public String getLicense() {
             return "UNLICENSED";
         }
 
+        /**
+         * Returns the fixture game's contact information.
+         *
+         * @return an empty contact list
+         */
         @Override
         public List<String> getContacts() {
             return List.of();
         }
 
+        /**
+         * Returns the fixture game's normalized version.
+         *
+         * @return {@code 1.0.0}
+         */
         @Override
         public String getNormalizedVersion() {
             return "1.0.0";
         }
 
+        /**
+         * Returns the fixture game's raw version.
+         *
+         * @return {@code 1.0.0}
+         */
         @Override
         public String getRawVersion() {
             return "1.0.0";
         }
 
+        /**
+         * Returns the game root supplied when this fixture was created.
+         *
+         * @return the configured root directory
+         */
         @Override
         public Path getLaunchDirectory() {
             return root;
         }
 
+        /**
+         * Returns the fixture game's entrypoint name without loading it.
+         *
+         * @return {@code verify.GameMain}
+         */
         @Override
         public String getEntrypoint() {
             return "verify.GameMain";
         }
 
+        /**
+         * Returns the environments supported by the fixture.
+         *
+         * @return {@link Environment#BOTH}
+         */
         @Override
         public Environment getEnvironment() {
             return Environment.BOTH;
@@ -232,36 +295,71 @@ public final class AvrixTestFixtures {
 
     private static final class StubLoaderProvider implements LoaderProvider {
 
+        /**
+         * Returns the loader identifier used by the runtime.
+         *
+         * @return {@link Constants#LOADER_ID}
+         */
         @Override
         public String getId() {
             return Constants.LOADER_ID;
         }
 
+        /**
+         * Returns the fixture loader's display name.
+         *
+         * @return {@code Avrix Loader}
+         */
         @Override
         public String getName() {
             return "Avrix Loader";
         }
 
+        /**
+         * Returns the loader version used by the runtime.
+         *
+         * @return {@link Constants#LOADER_VERSION}
+         */
         @Override
         public String getVersion() {
             return Constants.LOADER_VERSION;
         }
 
+        /**
+         * Returns the fixture loader's authors.
+         *
+         * @return a list containing {@code Avrix}
+         */
         @Override
         public List<String> getAuthors() {
             return List.of("Avrix");
         }
 
+        /**
+         * Returns the fixture loader's license.
+         *
+         * @return {@code UNLICENSED}
+         */
         @Override
         public String getLicense() {
             return "UNLICENSED";
         }
 
+        /**
+         * Returns the fixture loader's contact information.
+         *
+         * @return an empty contact list
+         */
         @Override
         public List<String> getContacts() {
             return List.of();
         }
 
+        /**
+         * Builds metadata describing the fixture loader in both environments.
+         *
+         * @return a descriptor using the fixture's identifier, name, and version
+         */
         @Override
         public Metadata getMetadata() {
             return new Metadata.Builder()

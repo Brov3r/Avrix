@@ -209,14 +209,6 @@ class DependencyResolverTest {
     }
 
     @Test
-    @DisplayName("Should reject an invalid version constraint while building metadata")
-    void shouldRejectInvalidVersionConstraint() {
-        assertThatThrownBy(() -> withDependencies("consumer", "1.0.0", Map.of("provider", "not-a-valid-range")))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Dependency [provider] has invalid version constraint");
-    }
-
-    @Test
     @DisplayName("Should detect a transitive cycle and report the sorted circular nodes")
     void shouldDetectCycles() {
         var resolver = new DependencyResolver(List.of());

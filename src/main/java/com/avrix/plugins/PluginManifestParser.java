@@ -9,15 +9,17 @@ import org.spongepowered.configurate.ConfigurationNode;
 import org.spongepowered.configurate.loader.ParsingException;
 import org.spongepowered.configurate.serialize.SerializationException;
 import org.spongepowered.configurate.yaml.YamlConfigurationLoader;
+import org.spongepowered.configurate.yaml.internal.snakeyaml.Yaml;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -34,6 +36,8 @@ import java.util.jar.JarFile;
 
 /**
  * Parses plugin manifests from JAR archives and YAML files.
+ * <p>
+ * Null values in YAML dependency maps declare required dependencies with the wildcard version constraint.
  */
 public final class PluginManifestParser {
 
@@ -192,12 +196,11 @@ public final class PluginManifestParser {
                 );
             }
 
-            try (InputStream in = jar.getInputStream(entry)) {
-                YamlConfigurationLoader loader = YamlConfigurationLoader.builder()
-                        .source(() -> new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)))
-                        .build();
-                enableDuplicateKeyDetection(loader);
-                Metadata metadata = parseNode(loader.load(), source);
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(jar.getInputStream(entry), StandardCharsets.UTF_8)
+            )) {
+                YamlConfigurationLoader loader = YamlConfigurationLoader.builder().build();
+                Metadata metadata = parseNode(loadManifest(loader, reader), source);
                 LOGGER.debug("Successfully loaded metadata for plugin [{}] (v{})", metadata.id(), metadata.version());
                 return metadata;
             }
@@ -275,16 +278,48 @@ public final class PluginManifestParser {
         Objects.requireNonNull(path, "Path cannot be null");
         String source = "Invalid metadata in YAML [%s]".formatted(path);
         YamlConfigurationLoader loader = YamlConfigurationLoader.builder().path(path).build();
-        enableDuplicateKeyDetection(loader);
-        try {
-            return parseNode(loader.load(), source);
+        try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            return parseNode(loadManifest(loader, reader), source);
+        } catch (FileNotFoundException | NoSuchFileException e) {
+            // Preserve Configurate's empty-document handling for a missing external manifest.
+            return parseNode(loader.createNode(loader.defaultOptions()), source);
         } catch (SerializationException e) {
             throw e;
-        } catch (ParsingException e) {
+        } catch (IOException e) {
             throw withCause(source + ": " + parseFailureMessage(e), e);
         } catch (RuntimeException e) {
             throw withCause(source + ": " + parseFailureMessage(e), e);
         }
+    }
+
+    /**
+     * Loads YAML while preserving null dependency values as required wildcard constraints.
+     * <p>
+     * Configurate removes null map values when constructing its nodes. Normalize only the dependency map before that
+     * conversion, using the loader's own YAML parser so its duplicate-key checks, limits, and tag policy stay intact.
+     * Quoted strings and other manifest sections are left unchanged.
+     *
+     * @param loader loader supplying the YAML parser and native node options
+     * @param reader manifest text source, owned by the caller
+     * @return configuration node with every declared null dependency retained
+     * @throws SerializationException if the YAML parser cannot enforce duplicate-key rejection
+     */
+    private static ConfigurationNode loadManifest(YamlConfigurationLoader loader, BufferedReader reader)
+            throws SerializationException {
+        Object document = enableDuplicateKeyDetection(loader).load(reader);
+        if (document instanceof Map<?, ?> manifest
+                && manifest.get("dependencies") instanceof Map<?, ?> declaredDependencies) {
+            Map<Object, Object> dependencies = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : declaredDependencies.entrySet()) {
+                dependencies.put(entry.getKey(), entry.getValue() == null ? "*" : entry.getValue());
+            }
+
+            // Copy both maps so an aliased dependency map cannot change unrelated manifest fields.
+            Map<Object, Object> normalizedManifest = new LinkedHashMap<>(manifest);
+            normalizedManifest.put("dependencies", dependencies);
+            document = normalizedManifest;
+        }
+        return loader.createNode(loader.defaultOptions()).raw(document);
     }
 
     /**
@@ -353,7 +388,7 @@ public final class PluginManifestParser {
         }
 
         String id = node.node("id").getString();
-        String entrypoint = node.node("entrypoint").getString("");
+        List<String> entrypoints = readSingleClass(node.node("entrypoint"), "entrypoint", source);
         List<String> mixins = readStringList(node, "mixins", source);
 
         Metadata.Builder builder = new Metadata.Builder()
@@ -362,7 +397,7 @@ public final class PluginManifestParser {
                 .name(node.node("name").getString())
                 .description(node.node("description").getString(""))
                 .version(node.node("version").getString())
-                .entrypoint(entrypoint)
+                .mainEntrypoints(entrypoints)
                 .license(node.node("license").getString("UNLICENSED"))
                 .environment(readEnvironment(node, source));
 
@@ -711,7 +746,7 @@ public final class PluginManifestParser {
     }
 
     /**
-     * Reads and validates declared plugin dependencies.
+     * Reads and validates declared plugin dependencies, including required wildcard dependencies.
      *
      * @param node   manifest root node
      * @param source diagnostic source description
@@ -856,15 +891,18 @@ public final class PluginManifestParser {
      * failure, never a reason to silently accept duplicate manifest keys.
      *
      * @param loader loader to configure
+     * @return the loader's YAML parser with duplicate-key rejection enabled
      * @throws SerializationException if the required option cannot be enabled and verified
      */
-    private static void enableDuplicateKeyDetection(YamlConfigurationLoader loader) throws SerializationException {
+    private static Yaml enableDuplicateKeyDetection(YamlConfigurationLoader loader) throws SerializationException {
         try {
             Object yamlHolder = readField(loader, "yaml");
             if (!(yamlHolder instanceof ThreadLocal<?> threadLocal)) {
                 throw new IllegalStateException("YAML parser holder is not a ThreadLocal");
             }
-            Object yaml = Objects.requireNonNull(threadLocal.get(), "YAML parser is unavailable");
+            if (!(threadLocal.get() instanceof Yaml yaml)) {
+                throw new IllegalStateException("YAML parser is unavailable or incompatible");
+            }
             Object constructor = readField(yaml, "constructor");
             Field option = findField(constructor.getClass(), "allowDuplicateKeys");
             option.setAccessible(true);
@@ -872,6 +910,7 @@ public final class PluginManifestParser {
             if (option.getBoolean(constructor)) {
                 throw new IllegalStateException("Duplicate YAML keys remain enabled");
             }
+            return yaml;
         } catch (ReflectiveOperationException | RuntimeException e) {
             throw withCause("Required duplicate YAML key detection is unavailable", e);
         }
@@ -928,7 +967,7 @@ public final class PluginManifestParser {
      * @param message diagnostic message
      */
     private void warn(String source, String message) {
-        LOGGER.warn(source + ": " + message);
+        LOGGER.warn("{}: {}", source, message);
     }
 
     /**

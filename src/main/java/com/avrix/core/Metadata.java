@@ -98,10 +98,10 @@ public record Metadata(
      * @param entrypoint   singular main entrypoint class name, or {@code null} or blank for none
      * @param mixins       flat mixin class names
      * @param conflicts    list of plugin IDs declared incompatible with this plugin
-     * @throws NullPointerException     if any mandatory string field ({@code id}, {@code name}, {@code version}) is
-     *                                  {@code null}
-     * @throws IllegalArgumentException if identifiers, version, entrypoint, mixin names, or dependency identifiers are
-     *                                  invalid, or the schema version is unsupported
+     * @throws NullPointerException     if {@code id}, {@code name}, {@code version}, or a dependency key or value
+     *                                  is null
+     * @throws IllegalArgumentException if the schema, display name, version, class names, plugin identifiers, or
+     *                                  dependency constraints are invalid
      */
     public Metadata(
             int schema,
@@ -150,14 +150,33 @@ public record Metadata(
      * {@code contacts} become single-line text, while {@code description} keeps line feeds and tabs. Identity fields
      * such as {@code id}, {@code version}, entrypoints, and mixins are validated without sanitization.
      *
-     * @throws NullPointerException     if any mandatory string field ({@code id}, {@code name}, {@code version}) is
-     *                                  {@code null}
-     * @throws IllegalArgumentException if identifiers, version, entrypoint, mixin names, or dependency identifiers are
-     *                                  invalid, if the schema version is unsupported, or if side-specific declarations
-     *                                  are used with schema {@code 1}
+     * @param schema supported metadata schema version
+     * @param name non-blank display name to sanitize
+     * @param description display summary, or {@code null} for an empty summary
+     * @param id canonical plugin or runtime component identifier
+     * @param version semantic version string
+     * @param environment target environment, or {@code null} for {@link Environment#BOTH}
+     * @param authors display author names, or {@code null} for no authors
+     * @param license display license name, defaulting to {@code "UNLICENSED"} when missing or blank
+     * @param contacts display contact endpoints, or {@code null} for no contacts
+     * @param dependencies dependency identifiers and version constraints, or {@code null} for no dependencies
+     * @param loadBefore identifiers to load after this component, optionally including {@code "*"}
+     * @param loadAfter identifiers to load before this component, optionally including {@code "*"}
+     * @param mainEntrypoints entrypoint class names shared by all runtime environments
+     * @param mixins mixin class names shared by all runtime environments
+     * @param conflicts identifiers of incompatible plugins
+     * @param clientEntrypoints client-only entrypoint class names, requiring schema 2 when non-empty
+     * @param serverEntrypoints server-only entrypoint class names, requiring schema 2 when non-empty
+     * @param clientMixins client-only mixin class names, requiring schema 2 when non-empty
+     * @param serverMixins server-only mixin class names, requiring schema 2 when non-empty
+     * @throws NullPointerException     if {@code id}, {@code name}, {@code version}, or a dependency key or value
+     *                                  is null
+     * @throws IllegalArgumentException if the schema, display name, version, class names, plugin identifiers, or
+     *                                  dependency constraints are invalid, or if side-specific declarations are used
+     *                                  with schema {@code 1}
      */
     public Metadata {
-        // Mandatory schema verification
+        // Field normalization must follow the semantics of a supported schema.
         if (schema != Constants.METADATA_SCHEMA && schema != Constants.METADATA_SCHEMA_2) {
             throw new IllegalArgumentException(
                     "Unsupported metadata schema version (metadata: %d, supported: %d, %d)"
@@ -165,7 +184,7 @@ public record Metadata(
             );
         }
 
-        // Mandatory string attributes verification
+        // Required strings must be present before trimming or sanitizing their contents.
         Objects.requireNonNull(id, "Plugin 'id' cannot be null");
         Objects.requireNonNull(name, "Plugin 'name' cannot be null");
         Objects.requireNonNull(version, "Plugin 'version' cannot be null");
@@ -200,7 +219,7 @@ public record Metadata(
             throw new IllegalArgumentException("Invalid plugin version [" + version + "]");
         }
 
-        // Optional display fields normalization
+        // Optional values retain usable defaults for runtime filtering and display.
         environment = Objects.requireNonNullElse(environment, Environment.BOTH);
         description = DisplayText.sanitizeMultiline(Objects.requireNonNullElse(description, "")).strip();
         license = DisplayText.sanitizeSingleLine(Objects.requireNonNullElse(license, "UNLICENSED"));
@@ -208,7 +227,7 @@ public record Metadata(
             license = "UNLICENSED";
         }
 
-        // Defensive copy, normalization, and unmodifiable collection creation
+        // Callers must not mutate descriptor collections after dependency resolution.
         authors = normalizeDisplayList(authors);
         contacts = normalizeDisplayList(contacts);
         mainEntrypoints = normalizeJavaNames(normalizeList(mainEntrypoints), "Plugin 'entrypoint'");
@@ -911,8 +930,8 @@ public record Metadata(
          * Builds and validates the resulting {@link Metadata} record.
          *
          * @return validated immutable {@link Metadata} instance
-         * @throws NullPointerException     if any mandatory string field ({@code id}, {@code name}, {@code version}) is
-         *                                  {@code null}
+         * @throws NullPointerException     if {@code id}, {@code name}, {@code version}, or a dependency key or value
+         *                                  is null
          * @throws IllegalArgumentException if domain constraints or mandatory fields are violated, or if side-specific
          *                                  declarations are used with schema {@code 1}
          */

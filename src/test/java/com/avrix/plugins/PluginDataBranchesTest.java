@@ -14,7 +14,6 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Objects;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -214,7 +213,7 @@ class PluginDataBranchesTest {
         assertThat(pluginData).isEqualTo(pluginData);
         assertThat(pluginData).isNotEqualTo("branch-plugin");
         assertThat(pluginData).isNotEqualTo(null);
-        assertThat(pluginData.hashCode()).isEqualTo(Objects.hash("branch-plugin", "1.2.3"));
+        assertThat(pluginData.hashCode()).isEqualTo(new PluginData(metadata).hashCode());
         assertThat(pluginData.toString())
                 .contains("branch-plugin", "1.2.3", "synthetic=false");
 

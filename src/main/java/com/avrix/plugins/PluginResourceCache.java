@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.jar.JarEntry;
@@ -32,6 +33,12 @@ public final class PluginResourceCache {
     private static final ConcurrentMap<Path, ArchiveIndex> INDEX_CACHE = new ConcurrentHashMap<>();
     private static final Map<ResourceKey, byte[]> RESOURCE_CACHE = Collections.synchronizedMap(
             new LinkedHashMap<>(64, 0.75f, true) {
+                /**
+                 * Keeps the payload cache within its established resource-count bound.
+                 *
+                 * @param eldest least recently used payload considered for eviction
+                 * @return {@code true} when retaining the payload would exceed the resource limit
+                 */
                 @Override
                 protected boolean removeEldestEntry(Map.Entry<ResourceKey, byte[]> eldest) {
                     return size() > MAX_CACHED_RESOURCES;
@@ -57,7 +64,7 @@ public final class PluginResourceCache {
      * @throws IOException if the archive cannot be read
      */
     public static boolean containsEntry(Path jarPath, String entryName) throws IOException {
-        return index(jarPath).entries().contains(entryName);
+        return index(jarPath).membership().contains(entryName);
     }
 
     /**
@@ -134,12 +141,20 @@ public final class PluginResourceCache {
             }
         }
 
-        ArchiveIndex index = new ArchiveIndex(size, modified, List.copyOf(entries));
+        ArchiveIndex index = new ArchiveIndex(size, modified, List.copyOf(entries), Set.copyOf(entries));
         INDEX_CACHE.put(jarPath, index);
         return index;
     }
 
-    private record ArchiveIndex(long size, FileTime modified, List<String> entries) {
+    /**
+     * Preserves enumeration order while providing constant-time expected membership checks.
+     *
+     * @param size archive size used for per-access invalidation
+     * @param modified archive timestamp used for per-access invalidation
+     * @param entries non-directory entry names in their original JAR order
+     * @param membership immutable lookup set containing the same entry names
+     */
+    private record ArchiveIndex(long size, FileTime modified, List<String> entries, Set<String> membership) {
     }
 
     private record ResourceKey(Path jarPath, String entryName, FileTime modified, long size) {

@@ -57,6 +57,12 @@ public record PluginData(
      * The legacy {@code instance} component always mirrors the first entry of {@code instances}, so both single- and
      * multi-handler descriptors expose a single unambiguous value through {@link #instance()}.
      *
+     * @param pluginPath plugin archive path, or {@code null} for a synthetic component
+     * @param iconURI optional plugin icon URI
+     * @param instance fallback handler when {@code instances} is null or empty
+     * @param instances handlers to copy; null or empty uses the fallback handler when present
+     * @param metadata non-null plugin or runtime component metadata
+     * @param dataDirectory optional plugin-owned data directory to normalize without creating it
      * @throws NullPointerException if {@code metadata} is {@code null} or {@code instances} contains {@code null}
      */
     public PluginData {
@@ -79,6 +85,7 @@ public record PluginData(
      * @param instance   first plugin handler; can be {@code null}
      * @param instances  plugin handlers in startup order; can be {@code null}
      * @param metadata   plugin metadata descriptor; cannot be {@code null}
+     * @throws NullPointerException if {@code metadata} is null or {@code instances} contains a null handler
      */
     public PluginData(Path pluginPath, URI iconURI, Plugin instance, List<Plugin> instances, Metadata metadata) {
         this(pluginPath, iconURI, instance, instances, metadata, null);
@@ -91,6 +98,7 @@ public record PluginData(
      * @param iconURI    URI pointing to the plugin icon; can be {@code null}
      * @param instance   plugin handler; can be {@code null}
      * @param metadata   plugin metadata descriptor; cannot be {@code null}
+     * @throws NullPointerException if {@code metadata} is null
      */
     public PluginData(File pluginFile, URI iconURI, Plugin instance, Metadata metadata) {
         this(pluginFile != null ? pluginFile.toPath() : null, iconURI, instance, null, metadata);
@@ -103,6 +111,7 @@ public record PluginData(
      * @param iconURI    URI pointing to the plugin icon; can be {@code null}
      * @param instance   plugin handler; can be {@code null}
      * @param metadata   plugin metadata descriptor; cannot be {@code null}
+     * @throws NullPointerException if {@code metadata} is null
      */
     public PluginData(Path pluginPath, URI iconURI, Plugin instance, Metadata metadata) {
         this(pluginPath, iconURI, instance, null, metadata);
@@ -112,6 +121,7 @@ public record PluginData(
      * Secondary constructor for synthetic or core game providers containing only metadata.
      *
      * @param metadata plugin metadata descriptor; cannot be {@code null}
+     * @throws NullPointerException if {@code metadata} is null
      */
     public PluginData(Metadata metadata) {
         this((Path) null, null, null, null, metadata);
@@ -158,9 +168,11 @@ public record PluginData(
      * <p>
      * The directory is created lazily so attaching an archive or merely describing a core component never touches the
      * filesystem. Every handler of the same plugin shares one descriptor and therefore one directory.
+     * Managed directory links and junctions are rejected to prevent sharing another plugin's storage. Callers must not
+     * replace directories concurrently; the returned path is not a filesystem sandbox.
      *
      * @return optional containing the absolute normalized directory path, or empty for synthetic and core descriptors
-     * @throws UncheckedIOException if the directory cannot be created
+     * @throws UncheckedIOException if the directory cannot be created or a managed directory redirects through a link
      */
     public Optional<Path> getDataDirectory() {
         if (dataDirectory == null || isSynthetic()) {
@@ -168,7 +180,7 @@ public record PluginData(
         }
 
         try {
-            Files.createDirectories(dataDirectory);
+            PluginDataDirectories.create(dataDirectory);
         } catch (IOException e) {
             throw new UncheckedIOException(
                     "Failed to create data directory [%s] for plugin [%s]".formatted(dataDirectory, id()),
@@ -473,9 +485,7 @@ public record PluginData(
         }
 
         try {
-            URI fileUri = pluginPath.toUri();
-            URI pathUri = new URI(null, null, "/" + normalizedPath, null);
-            return Optional.of(URI.create("jar:" + fileUri.toASCIIString() + "!" + pathUri.toASCIIString()));
+            return Optional.of(jarResourceURI(pluginPath, normalizedPath));
         } catch (URISyntaxException e) {
             LOGGER.warn(
                     "Failed to construct URI for resource [{}] in plugin [{}]: {}",
@@ -485,6 +495,20 @@ public record PluginData(
             );
             return Optional.empty();
         }
+    }
+
+    /**
+     * Builds a JAR URI with an unambiguous archive boundary and an encoded entry path.
+     *
+     * @param archive physical archive path
+     * @param entryPath relative entry name inside the archive
+     * @return URI usable by standard JAR URL connections
+     * @throws URISyntaxException if the entry path cannot form a URI
+     */
+    static URI jarResourceURI(Path archive, String entryPath) throws URISyntaxException {
+        String fileUri = archive.toUri().toASCIIString().replace("!", "%21");
+        URI pathUri = new URI(null, null, "/" + entryPath, null);
+        return URI.create("jar:" + fileUri + "!" + pathUri.toASCIIString());
     }
 
     /**

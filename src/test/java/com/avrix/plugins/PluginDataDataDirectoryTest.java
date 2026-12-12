@@ -104,17 +104,18 @@ class PluginDataDataDirectoryTest {
     }
 
     @Test
-    @DisplayName("Should keep the directory inside the plugins root")
-    void shouldKeepDirectoryInsidePluginsRoot() {
+    @DisplayName("Should normalize the caller-provided data directory without creating it")
+    void shouldNormalizeCallerProvidedDirectory() {
         Path pluginsRoot = tempDir.resolve("plugins").toAbsolutePath().normalize();
-        Path dataDirectory = pluginsRoot.resolve("nested-plugin");
+        Path dataDirectory = pluginsRoot.resolve("unused").resolve("..").resolve("nested-plugin");
         PluginData pluginData = new PluginData(jarPath, null, null, null, metadata, dataDirectory);
 
+        assertThat(pluginData.dataDirectory()).isEqualTo(pluginsRoot.resolve("nested-plugin"));
+        assertThat(pluginsRoot).doesNotExist();
         Path resolved = pluginData.getDataDirectory().orElseThrow();
 
         assertThat(resolved).isAbsolute().isNormalized();
-        assertThat(resolved.startsWith(pluginsRoot)).isTrue();
-        assertThat(resolved.getParent()).isEqualTo(pluginsRoot);
+        assertThat(resolved).isEqualTo(pluginsRoot.resolve("nested-plugin")).isDirectory();
     }
 
     @Test
