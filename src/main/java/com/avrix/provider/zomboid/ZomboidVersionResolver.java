@@ -43,6 +43,8 @@ public final class ZomboidVersionResolver {
     private static final String CORE_CLASS = "zombie/core/Core.class";
     private static final String GIT_VERSION_CLASS = "zombie/GitVersion.class";
     private static final String GAME_VERSION_CLASS = "zombie/core/GameVersion";
+    private static final String LEGACY_GAME_VERSION_DESCRIPTOR = "(IILjava/lang/String;)V";
+    private static final String PATCHED_GAME_VERSION_DESCRIPTOR = "(IIILjava/lang/String;)V";
     private static final String GAME_AND_BUILD_VERSION_METHOD = "getGameAndBuildVersion";
     private static final String BUILD_VERSION_FIELD = "buildVersion";
     private static final String REVISION_FIELD = "REVISION";
@@ -148,7 +150,7 @@ public final class ZomboidVersionResolver {
         try {
             ClassModel core = ClassFile.of().parse(coreBytes);
             GameVersionData gameVersion = readGameVersion(core);
-            int patch = readPatch(core);
+            int patch = readPatch(core, gameVersion.patch());
             String revision = gitVersionBytes == null
                     ? ""
                     : readRevision(ClassFile.of().parse(gitVersionBytes));
@@ -206,7 +208,10 @@ public final class ZomboidVersionResolver {
             if (element instanceof InvokeInstruction invokeInstruction
                     && "<init>".equals(invokeInstruction.name().stringValue())
                     && GAME_VERSION_CLASS.equals(invokeInstruction.owner().asInternalName())) {
-                GameVersionData data = findGameVersionArguments(constants);
+                GameVersionData data = findGameVersionArguments(
+                        invokeInstruction.type().stringValue(),
+                        constants
+                );
                 if (data != null) {
                     return data;
                 }
@@ -218,21 +223,49 @@ public final class ZomboidVersionResolver {
         return GameVersionData.fallback();
     }
 
-    private static GameVersionData findGameVersionArguments(List<Object> constants) {
-        for (int index = constants.size() - 3; index >= 0; index--) {
+    private static GameVersionData findGameVersionArguments(String descriptor, List<Object> constants) {
+        if (LEGACY_GAME_VERSION_DESCRIPTOR.equals(descriptor)) {
+            if (constants.size() < 3) {
+                return null;
+            }
+            int index = constants.size() - 3;
             Object major = constants.get(index);
             Object minor = constants.get(index + 1);
             Object suffix = constants.get(index + 2);
             if (major instanceof Integer majorValue
                     && minor instanceof Integer minorValue
                     && suffix instanceof String suffixValue) {
-                return new GameVersionData(majorValue, minorValue, suffixValue);
+                return new GameVersionData(majorValue, minorValue, suffixValue, null);
             }
+            return null;
         }
+
+        if (PATCHED_GAME_VERSION_DESCRIPTOR.equals(descriptor)) {
+            if (constants.size() < 4) {
+                return null;
+            }
+            int index = constants.size() - 4;
+            Object major = constants.get(index);
+            Object minor = constants.get(index + 1);
+            Object patch = constants.get(index + 2);
+            Object suffix = constants.get(index + 3);
+            if (major instanceof Integer majorValue
+                    && minor instanceof Integer minorValue
+                    && patch instanceof Integer patchValue
+                    && suffix instanceof String suffixValue) {
+                return new GameVersionData(majorValue, minorValue, suffixValue, patchValue);
+            }
+            return null;
+        }
+
         return null;
     }
 
-    private static int readPatch(ClassModel core) {
+    private static int readPatch(ClassModel core, Integer constructorPatch) {
+        if (constructorPatch != null) {
+            return constructorPatch;
+        }
+
         Integer recipePatch = readPatchFromGameAndBuildVersion(core);
         Integer buildVersion = readIntField(core, BUILD_VERSION_FIELD);
 
@@ -352,10 +385,10 @@ public final class ZomboidVersionResolver {
         }
     }
 
-    private record GameVersionData(int major, int minor, String suffix) {
+    private record GameVersionData(int major, int minor, String suffix, Integer patch) {
 
         private static GameVersionData fallback() {
-            return new GameVersionData(0, 0, "");
+            return new GameVersionData(0, 0, "", null);
         }
     }
 }

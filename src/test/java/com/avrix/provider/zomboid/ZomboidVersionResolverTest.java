@@ -111,6 +111,40 @@ class ZomboidVersionResolverTest {
     }
 
     @Test
+    @DisplayName("Should resolve a zero patch from the patched constructor and ignore breakModGameVersion")
+    void shouldResolveZeroPatchFromPatchedConstructor() throws Exception {
+        Path archive = VersionJarFixture.createPatchedGameArchive(
+                tempDir, 42, 23, 0, "", 7, "4a0e9546ec");
+
+        GameVersionInfo version = new ZomboidVersionResolver().resolve(archive);
+
+        assertThat(version.major()).isEqualTo(42);
+        assertThat(version.minor()).isEqualTo(23);
+        assertThat(version.patch()).isZero();
+        assertThat(version.suffix()).isEmpty();
+        assertThat(version.revision()).isEqualTo("4a0e9546ec");
+        assertThat(version.raw()).isEqualTo("42.23.0 4a0e9546ec");
+        assertThat(version.normalized()).isEqualTo("42.23.0");
+    }
+
+    @Test
+    @DisplayName("Should resolve a non-zero patch and suffix from the patched constructor")
+    void shouldResolveNonZeroPatchedConstructorVersion() throws Exception {
+        Path archive = VersionJarFixture.createPatchedGameArchive(
+                tempDir, 42, 23, 4, "+unstable", 9, "abcdef1234");
+
+        GameVersionInfo version = new ZomboidVersionResolver().resolve(archive);
+
+        assertThat(version.major()).isEqualTo(42);
+        assertThat(version.minor()).isEqualTo(23);
+        assertThat(version.patch()).isEqualTo(4);
+        assertThat(version.suffix()).isEqualTo("+unstable");
+        assertThat(version.revision()).isEqualTo("abcdef1234");
+        assertThat(version.raw()).isEqualTo("42.23+unstable.4 abcdef1234");
+        assertThat(version.normalized()).isEqualTo("42.23.4");
+    }
+
+    @Test
     @DisplayName("Should not load game classes when resolving from a classloader")
     void shouldNotLoadGameClasses() throws Exception {
         Path archive = VersionJarFixture.createGameArchive(tempDir, 42, 21, "", 0, "4a0e9546ec");
