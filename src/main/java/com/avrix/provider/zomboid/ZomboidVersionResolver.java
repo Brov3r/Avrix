@@ -28,6 +28,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.regex.Matcher;
@@ -86,8 +87,7 @@ public final class ZomboidVersionResolver {
 
         try (JarFile jarFile = new JarFile(gameArchive.toFile(), false)) {
             byte[] coreBytes = readEntry(jarFile, CORE_CLASS);
-            byte[] gitVersionBytes = readEntry(jarFile, GIT_VERSION_CLASS);
-            return resolveFromBytes(coreBytes, gitVersionBytes);
+            return resolveFromBytes(coreBytes, () -> readEntry(jarFile, GIT_VERSION_CLASS));
         } catch (IOException e) {
             LOGGER.warn("Failed to read Project Zomboid version from [{}]", gameArchive, e);
             return GameVersionInfo.fallback();
@@ -117,8 +117,7 @@ public final class ZomboidVersionResolver {
             }
 
             byte[] coreBytes = readResource(targetLoader, CORE_CLASS);
-            byte[] gitVersionBytes = readResource(targetLoader, GIT_VERSION_CLASS);
-            return resolveFromBytes(coreBytes, gitVersionBytes);
+            return resolveFromBytes(coreBytes, () -> readResourceBytes(targetLoader, GIT_VERSION_CLASS));
         } catch (Exception e) {
             LOGGER.debug("Failed to resolve Project Zomboid version from classloader", e);
             return GameVersionInfo.fallback();
@@ -141,7 +140,7 @@ public final class ZomboidVersionResolver {
         return "0.0.0";
     }
 
-    private static GameVersionInfo resolveFromBytes(byte[] coreBytes, byte[] gitVersionBytes) {
+    private static GameVersionInfo resolveFromBytes(byte[] coreBytes, Callable<byte[]> gitVersionReader) {
         if (coreBytes == null) {
             LOGGER.warn("Project Zomboid Core class is unavailable");
             return GameVersionInfo.fallback();
@@ -151,9 +150,7 @@ public final class ZomboidVersionResolver {
             ClassModel core = ClassFile.of().parse(coreBytes);
             GameVersionData gameVersion = readGameVersion(core);
             int patch = readPatch(core, gameVersion.patch());
-            String revision = gitVersionBytes == null
-                    ? ""
-                    : readRevision(ClassFile.of().parse(gitVersionBytes));
+            String revision = parseRevision(gitVersionReader);
 
             String suffix = gameVersion.suffix();
             String raw = gameVersion.major() + "." + gameVersion.minor() + suffix + "." + patch;
@@ -339,6 +336,20 @@ public final class ZomboidVersionResolver {
         return null;
     }
 
+    private static String parseRevision(Callable<byte[]> gitVersionReader) {
+        try {
+            byte[] gitVersionBytes = gitVersionReader.call();
+            return gitVersionBytes == null ? "" : readRevision(ClassFile.of().parse(gitVersionBytes));
+        } catch (Throwable throwable) {
+            FatalErrors.rethrowIfFatal(throwable);
+            LOGGER.warn(
+                    "Failed to read or parse Project Zomboid Git revision; continuing without revision",
+                    throwable
+            );
+            return "";
+        }
+    }
+
     private static String readRevision(ClassModel gitVersion) {
         for (FieldModel field : gitVersion.fields()) {
             if (!REVISION_FIELD.equals(field.fieldName().stringValue())) {
@@ -377,11 +388,17 @@ public final class ZomboidVersionResolver {
     }
 
     private static byte[] readResource(ClassLoader targetLoader, String resourceName) {
-        try (InputStream inputStream = targetLoader.getResourceAsStream(resourceName)) {
-            return inputStream == null ? null : inputStream.readAllBytes();
+        try {
+            return readResourceBytes(targetLoader, resourceName);
         } catch (IOException e) {
             LOGGER.debug("Failed to read class resource [{}] from classloader", resourceName, e);
             return null;
+        }
+    }
+
+    private static byte[] readResourceBytes(ClassLoader targetLoader, String resourceName) throws IOException {
+        try (InputStream inputStream = targetLoader.getResourceAsStream(resourceName)) {
+            return inputStream == null ? null : inputStream.readAllBytes();
         }
     }
 

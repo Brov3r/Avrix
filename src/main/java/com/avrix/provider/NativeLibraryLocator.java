@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -77,13 +78,14 @@ public final class NativeLibraryLocator {
         }
 
         nativeCollector.add(serverNativesRoot);
+        Map<String, Integer> priorities = serverNativePriorities();
         try (var stream = Files.list(serverNativesRoot)) {
             stream.filter(Files::isDirectory)
                     .map(Path::toAbsolutePath)
                     .map(Path::normalize)
-                    .sorted(Comparator.comparing(
-                            path -> path.getFileName().toString().toLowerCase(Locale.ROOT)
-                    ))
+                    .sorted(Comparator
+                            .comparingInt((Path path) -> priorities.getOrDefault(nativeDirectoryName(path), 2))
+                            .thenComparing(NativeLibraryLocator::nativeDirectoryName))
                     .forEach(nativeCollector::add);
         } catch (Exception e) {
             LOGGER.warn("Failed to enumerate native library directories in [{}]; keeping discovered paths",
@@ -97,6 +99,37 @@ public final class NativeLibraryLocator {
                 nativeCollector.add(path.toAbsolutePath().normalize());
             }
         }
+    }
+
+    private Map<String, Integer> serverNativePriorities() {
+        if (osName.startsWith("windows")) {
+            return switch (osArch) {
+                case "amd64", "x86_64", "x86-64", "x64" -> Map.of("win64", 0, "windows-x86_64", 0);
+                case "x86", "i386", "i486", "i586", "i686" -> Map.of("win32", 0);
+                case "aarch64", "arm64" -> Map.of("winarm64", 0, "windows-arm64", 0);
+                default -> Map.of();
+            };
+        }
+        if (osName.startsWith("linux")) {
+            return switch (osArch) {
+                case "amd64", "x86_64", "x86-64", "x64" -> Map.of("linux64", 0, "linux-x86_64", 0);
+                case "x86", "i386", "i486", "i586", "i686" -> Map.of("linux32", 0);
+                case "aarch64", "arm64" -> Map.of("linux-arm64", 0, "linux-aarch64", 0);
+                default -> Map.of();
+            };
+        }
+        if (osName.contains("mac")) {
+            return switch (osArch) {
+                case "amd64", "x86_64", "x86-64", "x64" -> Map.of("mac64", 0, "osx", 1, "macos", 1);
+                case "aarch64", "arm64" -> Map.of("macarm64", 0, "osx", 1, "macos", 1);
+                default -> Map.of();
+            };
+        }
+        return Map.of();
+    }
+
+    private static String nativeDirectoryName(Path path) {
+        return path.getFileName().toString().toLowerCase(Locale.ROOT);
     }
 
     private List<Path> resolveClientNativeCandidates(Path launchDirectory) {

@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,6 +27,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -47,6 +53,8 @@ public final class ZomboidModPluginSource implements PluginSource {
     private static final Pattern WORKSHOP_ITEM_PATTERN =
             Pattern.compile("/content/" + ZomboidConstants.WORKSHOP_APP_ID + "/(\\d+)/");
     private static final Pattern WINDOWS_DRIVE_PATH_PATTERN = Pattern.compile("^[A-Za-z]:");
+    private static final int PARALLEL_SCAN_THRESHOLD = 16;
+    private static final int MAX_SCAN_THREADS = 8;
 
     private final Path gameRoot;
     private final Path cacheRoot;
@@ -172,7 +180,8 @@ public final class ZomboidModPluginSource implements PluginSource {
      * Scans active mod directories for {@code jarPlugins} entries.
      *
      * @return normalized paths to discovered plugin archives
-     * @throws IllegalStateException when strict mode is enabled and discovery errors were collected
+     * @throws IllegalStateException when strict mode is enabled and discovery errors were collected,
+     *                               or when parallel mod probing is interrupted
      */
     public List<Path> scan() {
         return scanArchives().stream()
@@ -184,7 +193,8 @@ public final class ZomboidModPluginSource implements PluginSource {
      * Scans active mod directories for {@code jarPlugins} entries with source metadata.
      *
      * @return discovered plugin archives
-     * @throws IllegalStateException when strict mode is enabled and discovery errors were collected
+     * @throws IllegalStateException when strict mode is enabled and discovery errors were collected,
+     *                               or when parallel mod probing is interrupted
      */
     @Override
     public List<PluginArchive> scanArchives() {
@@ -196,9 +206,26 @@ public final class ZomboidModPluginSource implements PluginSource {
             return List.of();
         }
 
+        List<ScanStep> steps = new ArrayList<>();
+        collectSteamWorkshop(steps);
+        collectLocalMods(steps);
+
         Map<Path, PluginArchive> archives = new LinkedHashMap<>();
-        scanSteamWorkshop(activeMods, archives, errors);
-        scanLocalMods(activeMods, archives, errors);
+        int totalModDirectories = countModDirectories(steps);
+        int parallelThreads = Math.min(MAX_SCAN_THREADS, Runtime.getRuntime().availableProcessors());
+        Iterator<ModProbe> preparedProbes = totalModDirectories >= PARALLEL_SCAN_THRESHOLD && parallelThreads > 1
+                ? probeModsInParallel(steps, activeMods, parallelThreads)
+                : null;
+
+        for (ScanStep step : steps) {
+            for (Path modDirectory : step.modDirectories()) {
+                ModProbe probe = preparedProbes == null
+                        ? probeMod(modDirectory, activeMods)
+                        : preparedProbes.next();
+                activateMod(probe, archives, errors);
+            }
+            applyFailure(step.failure(), errors);
+        }
 
         checkDiscoveryErrors(errors);
 
@@ -206,6 +233,14 @@ public final class ZomboidModPluginSource implements PluginSource {
             LOGGER.debug("Discovered {} plugin archive(s) from {} active mod(s).", archives.size(), activeMods.size());
         }
         return List.copyOf(archives.values());
+    }
+
+    private static int countModDirectories(List<ScanStep> steps) {
+        int count = 0;
+        for (ScanStep step : steps) {
+            count += step.modDirectories().size();
+        }
+        return count;
     }
 
     private void checkDiscoveryErrors(Set<String> errors) {
@@ -228,11 +263,7 @@ public final class ZomboidModPluginSource implements PluginSource {
         return ModConfigurationReader.readClientActiveMods(clientConfig, errors);
     }
 
-    private void scanSteamWorkshop(
-            Set<String> activeMods,
-            Map<Path, PluginArchive> archives,
-            Set<String> errors
-    ) {
+    private void collectSteamWorkshop(List<ScanStep> steps) {
         Set<Path> steamAppsRoots = new LinkedHashSet<>();
         // SteamCMD servers also keep Workshop content below the installation, not just in an ancestor library.
         steamAppsRoots.add(gameRoot.resolve("steamapps"));
@@ -256,57 +287,41 @@ public final class ZomboidModPluginSource implements PluginSource {
 
                     Path modsRoot = item.resolve(MODS_FOLDER);
                     if (Files.isDirectory(modsRoot)) {
-                        scanModDirectories(modsRoot, activeMods, archives, errors);
+                        collectModDirectories(modsRoot, steps);
                     }
                 }
             } catch (IOException e) {
-                if (e instanceof NoSuchFileException) {
-                    LOGGER.debug("Workshop content disappeared before it could be scanned [{}]", workshopContent, e);
-                } else {
-                    String message = "Failed to scan Workshop content [" + workshopContent + "]: " + e.getMessage();
-                    errors.add(message);
-                    LOGGER.warn(message, e);
-                }
+                handleWorkshopFailure(workshopContent, e, steps);
             } catch (DirectoryIteratorException e) {
-                IOException cause = e.getCause();
-                if (cause instanceof NoSuchFileException) {
-                    LOGGER.debug(
-                            "Workshop content disappeared before it could be scanned [{}]",
-                            workshopContent,
-                            cause
-                    );
-                } else {
-                    String message = "Failed to scan Workshop content [" + workshopContent + "]: " + cause.getMessage();
-                    errors.add(message);
-                    LOGGER.warn(message, cause);
-                }
+                handleWorkshopFailure(workshopContent, e.getCause(), steps);
             }
         }
     }
 
-    private void scanLocalMods(
-            Set<String> activeMods,
-            Map<Path, PluginArchive> archives,
-            Set<String> errors
-    ) {
-        Path localMods = cacheRoot.resolve(MODS_FOLDER);
-        scanModDirectories(localMods, activeMods, archives, errors);
+    private static void handleWorkshopFailure(Path workshopContent, IOException failure, List<ScanStep> steps) {
+        if (failure instanceof NoSuchFileException) {
+            LOGGER.debug("Workshop content disappeared before it could be scanned [{}]", workshopContent, failure);
+            return;
+        }
+        String message = "Failed to scan Workshop content [" + workshopContent + "]: " + failure.getMessage();
+        steps.add(new ScanStep(List.of(), new ScanFailure(message, failure)));
     }
 
-    private void scanModDirectories(
-            Path modsRoot,
-            Set<String> activeMods,
-            Map<Path, PluginArchive> archives,
-            Set<String> errors
-    ) {
+    private void collectLocalMods(List<ScanStep> steps) {
+        collectModDirectories(cacheRoot.resolve(MODS_FOLDER), steps);
+    }
+
+    private static void collectModDirectories(Path modsRoot, List<ScanStep> steps) {
         if (!Files.isDirectory(modsRoot)) {
             return;
         }
 
+        List<Path> modDirectories = new ArrayList<>();
+        ScanFailure failure = null;
         try (DirectoryStream<Path> mods = Files.newDirectoryStream(modsRoot)) {
             for (Path modDirectory : mods) {
                 if (Files.isDirectory(modDirectory)) {
-                    scanMod(modDirectory, activeMods, archives, errors);
+                    modDirectories.add(modDirectory);
                 }
             }
         } catch (IOException e) {
@@ -314,8 +329,7 @@ public final class ZomboidModPluginSource implements PluginSource {
                 LOGGER.debug("Mod directory disappeared before it could be scanned [{}]", modsRoot, e);
             } else {
                 String message = "Failed to scan mod directory [" + modsRoot + "]: " + e.getMessage();
-                errors.add(message);
-                LOGGER.warn(message, e);
+                failure = new ScanFailure(message, e);
             }
         } catch (DirectoryIteratorException e) {
             IOException cause = e.getCause();
@@ -323,23 +337,69 @@ public final class ZomboidModPluginSource implements PluginSource {
                 LOGGER.debug("Mod directory disappeared while it was being scanned [{}]", modsRoot, cause);
             } else {
                 String message = "Failed to scan mod directory [" + modsRoot + "]: " + cause.getMessage();
-                errors.add(message);
-                LOGGER.warn(message, cause);
+                failure = new ScanFailure(message, cause);
             }
+        }
+        if (!modDirectories.isEmpty() || failure != null) {
+            steps.add(new ScanStep(List.copyOf(modDirectories), failure));
         }
     }
 
-    private void scanMod(
-            Path modDirectory,
+    private Iterator<ModProbe> probeModsInParallel(
+            List<ScanStep> steps,
             Set<String> activeMods,
-            Map<Path, PluginArchive> archives,
-            Set<String> errors
+            int threads
     ) {
+        ExecutorService executor = Executors.newFixedThreadPool(
+                threads,
+                Thread.ofPlatform().daemon().name("avrix-mod-probe-", 0).factory()
+        );
+        List<Callable<ModProbe>> tasks = new ArrayList<>();
+        for (ScanStep step : steps) {
+            for (Path modDirectory : step.modDirectories()) {
+                tasks.add(() -> probeMod(modDirectory, activeMods));
+            }
+        }
+
+        List<ModProbe> probes = new ArrayList<>(tasks.size());
+        try {
+            List<Future<ModProbe>> futures = executor.invokeAll(tasks);
+            for (Future<ModProbe> future : futures) {
+                try {
+                    probes.add(future.get());
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause();
+                    if (cause instanceof RuntimeException runtimeException) {
+                        throw runtimeException;
+                    }
+                    if (cause instanceof Error error) {
+                        throw error;
+                    }
+                    throw new IllegalStateException("Failed to inspect mod directory", cause);
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while scanning mod directories", e);
+        } finally {
+            executor.shutdownNow();
+        }
+        return probes.iterator();
+    }
+
+    private static void applyFailure(ScanFailure failure, Set<String> errors) {
+        if (failure == null) {
+            return;
+        }
+        errors.add(failure.message());
+        LOGGER.warn(failure.message(), failure.cause());
+    }
+
+    private ModProbe probeMod(Path modDirectory, Set<String> activeMods) {
         Path commonDirectory = modDirectory.resolve(COMMON_DIRECTORY);
         Set<String> modErrors = new LinkedHashSet<>();
         List<Path> versionDirectories = versionDirectories(modDirectory, modErrors);
         Path selectedDirectory = versionDirectories.isEmpty() ? null : versionDirectories.get(0);
-        Path versionFallback = selectedDirectory != null ? selectedDirectory : commonDirectory;
 
         ModInfo selectedInfo = selectedDirectory == null
                 ? null
@@ -358,13 +418,39 @@ public final class ZomboidModPluginSource implements PluginSource {
         );
 
         if (!activeMods.contains(modId.toLowerCase(Locale.ROOT))) {
+            return null;
+        }
+        return new ModProbe(
+                modDirectory,
+                selectedDirectory,
+                selectedInfo,
+                commonInfo,
+                modId,
+                List.copyOf(modErrors)
+        );
+    }
+
+    private static void activateMod(
+            ModProbe probe,
+            Map<Path, PluginArchive> archives,
+            Set<String> errors
+    ) {
+        if (probe == null) {
             return;
         }
 
-        for (String modError : modErrors) {
+        for (String modError : probe.modErrors()) {
             errors.add(modError);
             LOGGER.warn(modError);
         }
+
+        Path modDirectory = probe.modDirectory();
+        Path commonDirectory = modDirectory.resolve(COMMON_DIRECTORY);
+        Path selectedDirectory = probe.selectedDirectory();
+        Path versionFallback = selectedDirectory != null ? selectedDirectory : commonDirectory;
+        ModInfo selectedInfo = probe.selectedInfo();
+        ModInfo commonInfo = probe.commonInfo();
+        String modId = probe.modId();
 
         if (selectedInfo == null && commonInfo == null) {
             return;
@@ -547,20 +633,26 @@ public final class ZomboidModPluginSource implements PluginSource {
         try {
             relative = Path.of(normalizedValue);
         } catch (RuntimeException e) {
-            errors.add("Invalid jarPlugins path [" + entry.value() + "] in mod [" + modId + "]");
+            String message = "Invalid jarPlugins path [" + entry.value() + "] in mod [" + modId
+                    + "]: " + e.getMessage();
+            errors.add(message);
+            LOGGER.warn(message, e);
             return null;
         }
 
         if (WINDOWS_DRIVE_PATH_PATTERN.matcher(normalizedValue).find()
                 || relative.isAbsolute() || relative.getRoot() != null) {
-            errors.add(
-                    "Absolute or rooted jarPlugins path [" + entry.value() + "] is not allowed in mod [" + modId + "]"
-            );
+            String message = "Absolute or rooted jarPlugins path [" + entry.value()
+                    + "] is not allowed in mod [" + modId + "]";
+            errors.add(message);
+            LOGGER.warn(message);
             return null;
         }
 
         if (containsParentTraversal(relative)) {
-            errors.add("jarPlugins path [" + entry.value() + "] must not contain '..' in mod [" + modId + "]");
+            String message = "jarPlugins path [" + entry.value() + "] must not contain '..' in mod [" + modId + "]";
+            errors.add(message);
+            LOGGER.warn(message);
             return null;
         }
 
@@ -618,7 +710,8 @@ public final class ZomboidModPluginSource implements PluginSource {
             }
             return realCandidate;
         } catch (IOException e) {
-            LOGGER.debug("Failed to resolve plugin archive [{}]", candidate, e);
+            String message = "Failed to resolve plugin archive [" + candidate + "]: " + e.getMessage();
+            LOGGER.warn(message, e);
             return null;
         }
     }
@@ -883,6 +976,22 @@ public final class ZomboidModPluginSource implements PluginSource {
         private static boolean startsWithIgnoreCase(String value, String prefix) {
             return value.regionMatches(true, 0, prefix, 0, prefix.length());
         }
+    }
+
+    private record ScanStep(List<Path> modDirectories, ScanFailure failure) {
+    }
+
+    private record ScanFailure(String message, IOException cause) {
+    }
+
+    private record ModProbe(
+            Path modDirectory,
+            Path selectedDirectory,
+            ModInfo selectedInfo,
+            ModInfo commonInfo,
+            String modId,
+            List<String> modErrors
+    ) {
     }
 
     private record VersionedDirectory(Path directory, Version version) {

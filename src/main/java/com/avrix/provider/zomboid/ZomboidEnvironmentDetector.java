@@ -282,19 +282,17 @@ public final class ZomboidEnvironmentDetector {
             return null;
         }
 
-        String normalized = rawMainClass.toLowerCase(Locale.ROOT)
-                .replace('\\', '/')
-                .replace('.', '/')
-                .trim();
+        String normalized = rawMainClass.trim().toLowerCase(Locale.ROOT);
+        if (normalized.endsWith(".class")) {
+            normalized = normalized.substring(0, normalized.length() - ".class".length());
+        }
+        normalized = normalized.replace('\\', '/').replace('.', '/');
 
         while (normalized.startsWith("/")) {
             normalized = normalized.substring(1);
         }
         while (normalized.contains("//")) {
             normalized = normalized.replace("//", "/");
-        }
-        if (normalized.endsWith(".class")) {
-            normalized = normalized.substring(0, normalized.length() - ".class".length());
         }
 
         if (normalized.equals(SERVER_MAIN_CLASS)) {
