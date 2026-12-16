@@ -92,8 +92,30 @@ dependencies {
 Kotlin DSL uses `maven { url = uri("https://jitpack.io") }` and `compileOnly("com.github.Brov3r:Avrix:vX.Y.Z")`.
 The first JitPack request may take longer. Avrix is supplied at runtime; do not bundle or shade it into your plugin.
 
+Both `metadata.yml` formats (schema 1 and schema 2) are supported; metadata must be valid UTF-8, and duplicate
+dependency IDs after normalization are rejected both in YAML and in the Java `Metadata` API.
+
 See the [plugin tutorial](./wiki/en-US/wiki-quick-start.md),
 [Mixin guide](./wiki/en-US/loader/wiki-mixin.md), and [services API guide](./wiki/en-US/loader/wiki-services.md).
+
+Third-party games can integrate Avrix by implementing `GameProvider` and registering
+`META-INF/services/com.avrix.api.GameProvider` on the startup classpath. If several providers are registered,
+select one with `-Davrix.provider=<id>`. The provider supplies additional plugin sources and the approval policy
+through `getPluginSources` and `createApprovalGate`: `GameProvider.createApprovalGate` defaults to `allowAll`, the
+Project Zomboid provider implements its own approval policy, and a manually constructed `DefaultPluginManager`
+without a gate uses `trustedOnly`.
+
+During plugin startup, a reentrant `loadPlugin` call for the same ID records `SKIPPED` for that attempt, while the
+outer attempt completes with its own result. Partial mixin registration requires a restart; a preflight error before
+registration allows a retry. If a scan finds another version of an already directly loaded ID, the active version
+stays loaded: `getLoadResults()` contains a separate `SKIPPED` entry with both versions and a final `LOADED` entry
+for the active version, and dependencies are checked against the active version.
+
+UI helpers under `com.avrix.provider.zomboid.approval.ui` are now internal; the public `ApprovalDialog.show(...)`
+entry point, approval frontend, and approval protocol/settings remain supported. Manual `plugins/` archives do not
+require the approval UI or reading saved approvals. Archive SHA-256 is checked during scanning and again before
+attachment; replacing an archive after its metadata has been read, even a local one, requires a restart. These checks
+are not an atomicity guarantee.
 
 ## 🧪 Building
 

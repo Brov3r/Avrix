@@ -51,7 +51,7 @@ public class ApprovalTableHeadlessTest {
                 var selectAll = new ApprovalTriStateCheckBox(model);
                 header.setSelectionChanged(selectAll::updateState);
                 table.setRowHeader(header);
-                table.setRowHeight(ApprovalColumns.BASE_ROW_HEIGHT);
+                table.setRowHeight(ApprovalTableModel.BASE_ROW_HEIGHT);
                 model.toggleExpanded(0);
                 table.updateRowHeights();
                 assertThat(model.getRowCount()).isEqualTo(3);
@@ -274,10 +274,10 @@ public class ApprovalTableHeadlessTest {
         onEdt(() -> {
             var table = new ApprovalTable(model, messages);
             try {
-                table.setRowHeight(ApprovalColumns.BASE_ROW_HEIGHT);
+                table.setRowHeight(ApprovalTableModel.BASE_ROW_HEIGHT);
                 table.setBounds(0, 0, 1200, 200);
                 table.doLayout();
-                var cell = table.getCellRect(0, ApprovalColumns.AUTHOR, true);
+                var cell = table.getCellRect(0, ApprovalTableModel.AUTHOR, true);
                 String tooltip = table.getToolTipText(new MouseEvent(
                         table,
                         MouseEvent.MOUSE_MOVED,

@@ -14,12 +14,12 @@ import java.awt.event.MouseMotionAdapter;
 /**
  * Row header that owns the per-plugin allow checkbox outside the table's cell renderer pipeline.
  */
-public final class ApprovalRowHeader extends JComponent {
+final class ApprovalRowHeader extends JComponent {
 
     /**
      * Row header width in pixels.
      */
-    public static final int WIDTH = 52;
+    static final int WIDTH = 52;
 
     /**
      * Table that owns the row header.
@@ -48,7 +48,7 @@ public final class ApprovalRowHeader extends JComponent {
      * @param table approval table
      * @param model approval table model
      */
-    public ApprovalRowHeader(ApprovalTable table, ApprovalTableModel model) {
+    ApprovalRowHeader(ApprovalTable table, ApprovalTableModel model) {
         this.table = table;
         this.model = model;
         setOpaque(true);
@@ -111,7 +111,7 @@ public final class ApprovalRowHeader extends JComponent {
      *
      * @param selectionChanged callback, or {@code null} to clear it
      */
-    public void setSelectionChanged(Runnable selectionChanged) {
+    void setSelectionChanged(Runnable selectionChanged) {
         this.selectionChanged = selectionChanged == null ? () -> {
         } : selectionChanged;
     }

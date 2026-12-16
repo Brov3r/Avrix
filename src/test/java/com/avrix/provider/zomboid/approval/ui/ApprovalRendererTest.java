@@ -32,9 +32,9 @@ public class ApprovalRendererTest {
         onEdt(() -> {
             var table = new JTable(1, 4);
             table.setDefaultRenderer(Object.class, new ApprovalCellRenderer());
-            var renderer = table.getCellRenderer(0, ApprovalColumns.AUTHOR);
+            var renderer = table.getCellRenderer(0, ApprovalTableModel.AUTHOR);
             var label = (JLabel) renderer.getTableCellRendererComponent(table, text, false, false, 0,
-                    ApprovalColumns.AUTHOR);
+                    ApprovalTableModel.AUTHOR);
             assertThat(label.getText()).isEqualTo(text);
             assertThat(label.getClientProperty("html")).isNull();
 
@@ -46,7 +46,7 @@ public class ApprovalRendererTest {
             } finally {
                 graphics.dispose();
             }
-            renderer.getTableCellRendererComponent(table, text, true, true, 0, ApprovalColumns.AUTHOR);
+            renderer.getTableCellRendererComponent(table, text, true, true, 0, ApprovalTableModel.AUTHOR);
             assertThat(label.getClientProperty("html")).isNull();
         });
     }
@@ -77,14 +77,14 @@ public class ApprovalRendererTest {
         onEdt(() -> {
             var table = new JTable(1, 4);
             table.setDefaultRenderer(Object.class, new ApprovalCellRenderer());
-            var renderer = table.getCellRenderer(0, ApprovalColumns.AUTHOR);
+            var renderer = table.getCellRenderer(0, ApprovalTableModel.AUTHOR);
             var label = (JLabel) renderer.getTableCellRendererComponent(
                     table,
                     entry.modAuthor(),
                     false,
                     false,
                     0,
-                    ApprovalColumns.AUTHOR
+                    ApprovalTableModel.AUTHOR
             );
 
             assertThat(label.getText()).isEqualTo("Auth or");

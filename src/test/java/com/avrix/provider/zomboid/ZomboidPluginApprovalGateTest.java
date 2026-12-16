@@ -115,6 +115,54 @@ class ZomboidPluginApprovalGateTest {
     }
 
     @Test
+    @DisplayName("Should check direct frontend interactivity once during construction")
+    void shouldCheckDirectFrontendInteractivityOnce() throws IOException {
+        Path secondJar = tempDir.resolve("second.jar");
+        Files.writeString(secondJar, "second-content");
+        AtomicInteger supportsCalls = new AtomicInteger();
+        AtomicInteger requests = new AtomicInteger();
+        ZomboidApprovalFrontend frontend = new ZomboidApprovalFrontend() {
+            /**
+             * Approves the batch without persisting it.
+             *
+             * @param pending archives awaiting approval
+             * @return session-only allow decisions for the batch
+             */
+            @Override
+            public ZomboidApprovalResponse request(List<ZomboidApprovalEntry> pending) {
+                requests.incrementAndGet();
+                return new ZomboidApprovalResponse(false, decisions(pending, true));
+            }
+
+            /**
+             * Counts interactivity checks performed by the gate.
+             *
+             * @return always {@code true} after the first check
+             */
+            @Override
+            public boolean supportsInteractivePrompt() {
+                return supportsCalls.incrementAndGet() > 0;
+            }
+        };
+        ZomboidPluginApprovalGate gate = new ZomboidPluginApprovalGate(
+                configRoot,
+                Environment.SERVER,
+                "prompt",
+                frontend
+        );
+
+        assertThat(supportsCalls).hasValue(1);
+        assertThat(gate.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.PENDING);
+        assertThat(gate.evaluate(archive(secondJar, "test-mod"), metadata("second-plugin")))
+                .isEqualTo(PluginApprovalGate.Status.PENDING);
+        assertThat(supportsCalls).hasValue(1);
+
+        gate.flushPending();
+        assertThat(requests).hasValue(1);
+        assertThat(supportsCalls).hasValue(1);
+    }
+
+    @Test
     @DisplayName("Should create the store only inside the .avrix directory")
     void shouldUseOnlyTheConfiguredStoreFile() {
         ZomboidPluginApprovalGate service = service(
@@ -310,6 +358,149 @@ class ZomboidPluginApprovalGateTest {
         PluginArchive trusted = PluginArchive.trusted(pluginJar.toFile());
 
         assertThat(service.evaluate(trusted, metadata())).isEqualTo(PluginApprovalGate.Status.APPROVED);
+    }
+
+    @Test
+    @DisplayName("Should leave the store untouched for an empty flush and trusted archives")
+    void shouldLeaveStoreUntouchedForEmptyFlushAndTrustedArchive() {
+        ZomboidPluginApprovalGate service = service(
+                Environment.CLIENT,
+                "prompt",
+                ZomboidApprovalFrontend.denyAll()
+        );
+
+        service.flushPending();
+        assertThat(service.evaluate(PluginArchive.trusted(pluginJar.toFile()), metadata()))
+                .isEqualTo(PluginApprovalGate.Status.APPROVED);
+        assertThat(configRoot).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("Should resolve the lazy frontend once for the pending batch")
+    void shouldResolveLazyFrontendOnceForPendingBatch() throws IOException {
+        Path secondJar = tempDir.resolve("second.jar");
+        Files.writeString(secondJar, "second-content");
+        AtomicInteger frontendCreations = new AtomicInteger();
+        AtomicReference<List<ZomboidApprovalEntry>> batch = new AtomicReference<>();
+        ZomboidPluginApprovalGate gate = new ZomboidPluginApprovalGate(
+                configRoot,
+                Environment.CLIENT,
+                "prompt",
+                () -> {
+                    frontendCreations.incrementAndGet();
+                    return pending -> {
+                        batch.set(List.copyOf(pending));
+                        return new ZomboidApprovalResponse(false, decisions(pending, true));
+                    };
+                },
+                false
+        );
+
+        gate.flushPending();
+        assertThat(gate.evaluate(PluginArchive.trusted(pluginJar.toFile()), metadata()))
+                .isEqualTo(PluginApprovalGate.Status.APPROVED);
+        assertThat(gate.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.PENDING);
+        assertThat(gate.evaluate(archive(secondJar, "test-mod"), metadata("second-plugin")))
+                .isEqualTo(PluginApprovalGate.Status.PENDING);
+        assertThat(frontendCreations).hasValue(0);
+
+        gate.flushPending();
+        assertThat(frontendCreations).hasValue(1);
+        assertThat(batch.get()).hasSize(2);
+        gate.flushPending();
+        assertThat(frontendCreations).hasValue(1);
+        assertThat(configRoot).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("Should honor a stored decision without resolving the lazy frontend")
+    void shouldUseStoredDecisionWithoutResolvingLazyFrontend() {
+        ZomboidPluginApprovalGate seed = service(
+                Environment.CLIENT,
+                "prompt",
+                allowFrontend(true, new AtomicReference<>())
+        );
+        assertThat(seed.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.PENDING);
+        seed.flushPending();
+
+        AtomicInteger frontendCreations = new AtomicInteger();
+        ZomboidPluginApprovalGate lazy = new ZomboidPluginApprovalGate(
+                configRoot,
+                Environment.CLIENT,
+                "prompt",
+                () -> {
+                    frontendCreations.incrementAndGet();
+                    return ZomboidApprovalFrontend.denyAll();
+                },
+                false
+        );
+        assertThat(lazy.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.APPROVED);
+        lazy.flushPending();
+        assertThat(frontendCreations).hasValue(0);
+    }
+
+    @Test
+    @DisplayName("Should deny new archives without resolving the lazy frontend or creating the store")
+    void shouldDenyNewWithoutResolvingLazyFrontendOrCreatingStore() {
+        AtomicInteger frontendCreations = new AtomicInteger();
+        ZomboidPluginApprovalGate gate = new ZomboidPluginApprovalGate(
+                configRoot,
+                Environment.CLIENT,
+                "deny-new",
+                () -> {
+                    frontendCreations.incrementAndGet();
+                    return ZomboidApprovalFrontend.denyAll();
+                },
+                false
+        );
+
+        assertThat(gate.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.DENIED);
+        gate.flushPending();
+        assertThat(frontendCreations).hasValue(0);
+        assertThat(configRoot).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("Should not touch disk or resolve the frontend under allow-all")
+    void shouldNotTouchDiskOrResolveFrontendUnderAllowAll() {
+        AtomicInteger frontendCreations = new AtomicInteger();
+        ZomboidPluginApprovalGate gate = new ZomboidPluginApprovalGate(
+                configRoot,
+                Environment.CLIENT,
+                "allow-all",
+                () -> {
+                    frontendCreations.incrementAndGet();
+                    return ZomboidApprovalFrontend.denyAll();
+                },
+                false
+        );
+
+        assertThat(gate.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.APPROVED);
+        gate.flushPending();
+        assertThat(frontendCreations).hasValue(0);
+        assertThat(configRoot).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("Should fall back to deny-new after checking a non-interactive lazy server frontend")
+    void shouldFallbackToDenyNewOnServerForNonInteractiveLazyFrontend() {
+        AtomicInteger frontendCreations = new AtomicInteger();
+        ZomboidPluginApprovalGate gate = new ZomboidPluginApprovalGate(
+                configRoot,
+                Environment.SERVER,
+                "prompt",
+                () -> {
+                    frontendCreations.incrementAndGet();
+                    return ZomboidApprovalFrontend.denyAll();
+                },
+                false
+        );
+
+        assertThat(gate.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.DENIED);
+        assertThat(gate.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.DENIED);
+        gate.flushPending();
+        assertThat(frontendCreations).hasValue(1);
+        assertThat(configRoot).doesNotExist();
     }
 
     @Test

@@ -90,6 +90,32 @@ public final class DisplayText {
         return sanitized.toString();
     }
 
+    /**
+     * Formats a byte count for display.
+     *
+     * @param bytes byte count
+     * @return compact human-readable size
+     */
+    public static String formatSize(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        if (bytes < 1024L * 1024L) {
+            return String.format("%.1f KiB", bytes / 1024.0);
+        }
+        return String.format("%.1f MiB", bytes / (1024.0 * 1024.0));
+    }
+
+    /**
+     * Replaces a blank value with an em dash.
+     *
+     * @param value source value
+     * @return source value or an em dash
+     */
+    public static String blankToDash(String value) {
+        return value == null || value.isBlank() ? "—" : value;
+    }
+
     private static boolean isDisplayControl(int codePoint) {
         if (Character.isISOControl(codePoint)) {
             return true;

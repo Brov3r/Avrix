@@ -6,6 +6,7 @@ import com.avrix.provider.zomboid.approval.MixinTargetInspector;
 import com.avrix.provider.zomboid.approval.ZomboidApprovalDecision;
 import com.avrix.provider.zomboid.approval.ZomboidApprovalEntry;
 import com.avrix.provider.zomboid.approval.ApprovalLimits;
+import com.avrix.utils.DisplayText;
 import com.avrix.utils.FatalErrors;
 
 import javax.swing.table.AbstractTableModel;
@@ -21,7 +22,7 @@ import java.util.function.BiFunction;
 /**
  * Table model backed by the pending approval entries.
  */
-public final class ApprovalTableModel extends AbstractTableModel {
+final class ApprovalTableModel extends AbstractTableModel {
 
     private static final ApprovalMessage[] COLUMN_KEYS = {
             ApprovalMessage.COLUMN_STATE,
@@ -29,6 +30,31 @@ public final class ApprovalTableModel extends AbstractTableModel {
             ApprovalMessage.COLUMN_AUTHOR,
             ApprovalMessage.COLUMN_SIZE
     };
+
+    /**
+     * State column index.
+     */
+    static final int STATE = 0;
+
+    /**
+     * Mod name column index.
+     */
+    static final int MOD = 1;
+
+    /**
+     * Author column index.
+     */
+    static final int AUTHOR = 2;
+
+    /**
+     * Size column index.
+     */
+    static final int SIZE = 3;
+
+    /**
+     * Base table row height in pixels.
+     */
+    static final int BASE_ROW_HEIGHT = 34;
 
     /**
      * Pending approval entries.
@@ -71,7 +97,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      * @param entries  pending approval entries
      * @param messages localized messages
      */
-    public ApprovalTableModel(List<ZomboidApprovalEntry> entries, ApprovalMessages messages) {
+    ApprovalTableModel(List<ZomboidApprovalEntry> entries, ApprovalMessages messages) {
         this(entries, messages, MixinTargetInspector::inspect);
     }
 
@@ -83,7 +109,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      * @param inspector archive inspection function, invoked by background inspection workers
      * @throws NullPointerException if any dependency or entry is null
      */
-    public ApprovalTableModel(List<ZomboidApprovalEntry> entries, ApprovalMessages messages,
+    ApprovalTableModel(List<ZomboidApprovalEntry> entries, ApprovalMessages messages,
             BiFunction<Path, List<String>, MixinTargetInspector.Result> inspector) {
         this.entries = List.copyOf(entries);
         this.messages = Objects.requireNonNull(messages, "Messages cannot be null");
@@ -132,7 +158,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      */
     @Override
     public Class<?> getColumnClass(int columnIndex) {
-        return columnIndex == ApprovalColumns.MOD ? Object.class : String.class;
+        return columnIndex == ApprovalTableModel.MOD ? Object.class : String.class;
     }
 
     /**
@@ -146,16 +172,16 @@ public final class ApprovalTableModel extends AbstractTableModel {
     public Object getValueAt(int rowIndex, int columnIndex) {
         DisplayRow row = rows.get(rowIndex);
         if (row.detail()) {
-            return columnIndex == ApprovalColumns.MOD ? row : "";
+            return columnIndex == ApprovalTableModel.MOD ? row : "";
         }
 
         int entryIndex = row.entryIndex();
         ZomboidApprovalEntry entry = entries.get(entryIndex);
         return switch (columnIndex) {
-            case ApprovalColumns.STATE -> entry.previousSha256().isBlank() ? "NEW" : "CHANGED";
-            case ApprovalColumns.MOD -> entry.displayName().isBlank() ? entry.pluginId() : entry.displayName();
-            case ApprovalColumns.AUTHOR -> ApprovalFormatting.blankToDash(entry.modAuthor());
-            case ApprovalColumns.SIZE -> ApprovalFormatting.formatSize(entry.size());
+            case ApprovalTableModel.STATE -> entry.previousSha256().isBlank() ? "NEW" : "CHANGED";
+            case ApprovalTableModel.MOD -> entry.displayName().isBlank() ? entry.pluginId() : entry.displayName();
+            case ApprovalTableModel.AUTHOR -> DisplayText.blankToDash(entry.modAuthor());
+            case ApprovalTableModel.SIZE -> DisplayText.formatSize(entry.size());
             default -> "";
         };
     }
@@ -165,7 +191,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      *
      * @param value allow value
      */
-    public void setAll(boolean value) {
+    void setAll(boolean value) {
         for (int index = 0; index < allow.length; index++) {
             allow[index] = value;
         }
@@ -179,7 +205,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      *
      * @return entry count
      */
-    public int entryCount() {
+    int entryCount() {
         return entries.size();
     }
 
@@ -188,7 +214,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      *
      * @return allowed entry count
      */
-    public int allowedCount() {
+    int allowedCount() {
         int count = 0;
         for (boolean value : allow) {
             if (value) {
@@ -204,7 +230,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      * @param entryIndex entry index
      * @return {@code true} when allowed
      */
-    public boolean isAllowed(int entryIndex) {
+    boolean isAllowed(int entryIndex) {
         return allow[entryIndex];
     }
 
@@ -213,7 +239,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      *
      * @param entryIndex entry index
      */
-    public void toggleAllowed(int entryIndex) {
+    void toggleAllowed(int entryIndex) {
         allow[entryIndex] = !allow[entryIndex];
     }
 
@@ -222,7 +248,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      *
      * @param rowIndex display row index
      */
-    public void toggleExpanded(int rowIndex) {
+    void toggleExpanded(int rowIndex) {
         DisplayRow row = rows.get(rowIndex);
         if (row.detail()) {
             return;
@@ -238,7 +264,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      * @param entryIndex entry index
      * @return {@code true} when expanded
      */
-    public boolean isExpanded(int entryIndex) {
+    boolean isExpanded(int entryIndex) {
         return expanded[entryIndex];
     }
 
@@ -248,7 +274,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      * @param rowIndex display row index
      * @return {@code true} for a detail row
      */
-    public boolean isDetailRow(int rowIndex) {
+    boolean isDetailRow(int rowIndex) {
         return rows.get(rowIndex).detail();
     }
 
@@ -258,7 +284,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      * @param rowIndex display row index
      * @return entry index
      */
-    public int entryIndex(int rowIndex) {
+    int entryIndex(int rowIndex) {
         return rows.get(rowIndex).entryIndex();
     }
 
@@ -270,7 +296,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      * @param entryIndex entry index
      * @return inspection result
      */
-    public MixinTargetInspector.Result inspection(int entryIndex) {
+    MixinTargetInspector.Result inspection(int entryIndex) {
         return inspections.computeIfAbsent(entryIndex, index -> {
             ZomboidApprovalEntry entry = entries.get(index);
             try {
@@ -292,7 +318,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      * @param entryIndex entry index
      * @return completed inspection, or empty while no result is available
      */
-    public Optional<MixinTargetInspector.Result> cachedInspection(int entryIndex) {
+    Optional<MixinTargetInspector.Result> cachedInspection(int entryIndex) {
         return Optional.ofNullable(inspections.get(entryIndex));
     }
 
@@ -301,7 +327,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      *
      * @return approval decisions
      */
-    public List<ZomboidApprovalDecision> decisions() {
+    List<ZomboidApprovalDecision> decisions() {
         List<ZomboidApprovalDecision> decisions = new ArrayList<>(entries.size());
         for (int index = 0; index < entries.size(); index++) {
             decisions.add(new ZomboidApprovalDecision(entries.get(index).sha256(), allow[index]));
@@ -315,7 +341,7 @@ public final class ApprovalTableModel extends AbstractTableModel {
      * @param entryIndex entry index
      * @return approval entry
      */
-    public ZomboidApprovalEntry entryAt(int entryIndex) {
+    ZomboidApprovalEntry entryAt(int entryIndex) {
         return entries.get(entryIndex);
     }
 

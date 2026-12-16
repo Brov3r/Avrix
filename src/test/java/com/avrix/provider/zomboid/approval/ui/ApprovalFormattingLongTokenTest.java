@@ -2,6 +2,7 @@ package com.avrix.provider.zomboid.approval.ui;
 
 import org.junit.jupiter.api.Test;
 
+import javax.swing.JLabel;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
@@ -75,6 +76,34 @@ class ApprovalFormattingLongTokenTest {
         assertThat(metrics.measuredCharacters)
                 .as("characters scanned by ellipsize")
                 .isLessThan(50L * token.length());
+    }
+
+    /**
+     * Verifies that HTML header text wraps at the requested pixel width and keeps the full text.
+     */
+    @Test
+    void shouldWrapHtmlHeaderTextAtRequestedWidth() {
+        int width = 240;
+        String text = "Проверьте новые или изменённые архивы. "
+                + "Разверните строку, чтобы увидеть цели миксинов. "
+                + "Проверьте новые или изменённые архивы.";
+        JLabel label = new JLabel();
+        label.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+        FontMetrics metrics = label.getFontMetrics(label.getFont());
+        String html = ApprovalFormatting.htmlText(text, metrics, width);
+        label.setText(html);
+
+        var size = label.getPreferredSize();
+
+        assertThat(size.width).isLessThanOrEqualTo(width);
+        assertThat(size.height).isGreaterThan(metrics.getHeight());
+        assertThat(html).doesNotContain("width:").contains("строку");
+        String inner = html.substring("<html>".length(), html.length() - "</html>".length());
+        List<String> lines = List.of(inner.split("<br>"));
+        assertThat(lines).hasSizeGreaterThan(1);
+        assertThat(lines).allSatisfy(line ->
+                assertThat(metrics.stringWidth(line)).isLessThanOrEqualTo(width - 8));
+        assertThat(String.join(" ", lines)).isEqualTo(text);
     }
 
     private static FontMetrics fontMetrics() {

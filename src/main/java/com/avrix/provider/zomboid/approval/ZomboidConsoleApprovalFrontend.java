@@ -1,6 +1,6 @@
 package com.avrix.provider.zomboid.approval;
 
-import com.avrix.provider.zomboid.approval.ui.ApprovalFormatting;
+import com.avrix.utils.DisplayText;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -173,11 +173,11 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
     private void printEntry(ZomboidApprovalEntry entry, int index, int total) {
         String displayName = entry.displayName().isBlank() ? entry.pluginId() : entry.displayName();
         out.printf("[%d/%d] %s%n", index, total, displayName);
-        out.println("  Plugin ID: " + ApprovalFormatting.blankToDash(entry.pluginId()));
-        out.println("  Mod ID: " + ApprovalFormatting.blankToDash(entry.displayModId()));
-        out.println("  Author: " + ApprovalFormatting.blankToDash(entry.modAuthor()));
+        out.println("  Plugin ID: " + DisplayText.blankToDash(entry.pluginId()));
+        out.println("  Mod ID: " + DisplayText.blankToDash(entry.displayModId()));
+        out.println("  Author: " + DisplayText.blankToDash(entry.modAuthor()));
         out.println("  Source: " + describeSource(entry));
-        out.println("  Size: " + ApprovalFormatting.formatSize(entry.size()));
+        out.println("  Size: " + DisplayText.formatSize(entry.size()));
         out.println("  SHA-256: " + entry.sha256());
         if (!entry.previousSha256().isBlank()) {
             out.println("  Previously approved: " + entry.previousSha256());

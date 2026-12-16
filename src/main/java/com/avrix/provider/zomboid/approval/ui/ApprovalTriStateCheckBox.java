@@ -9,7 +9,7 @@ import java.awt.Graphics2D;
 /**
  * Header checkbox that selects or clears all plugins and shows an indeterminate state for a partial selection.
  */
-public final class ApprovalTriStateCheckBox extends JCheckBox {
+final class ApprovalTriStateCheckBox extends JCheckBox {
     /**
      * Approval table model.
      */
@@ -31,7 +31,7 @@ public final class ApprovalTriStateCheckBox extends JCheckBox {
      *
      * @param model approval table model
      */
-    public ApprovalTriStateCheckBox(ApprovalTableModel model) {
+    ApprovalTriStateCheckBox(ApprovalTableModel model) {
         this.model = model;
         ZomboidApprovalTheme.styleCheckBox(this);
         setOpaque(false);
@@ -52,7 +52,7 @@ public final class ApprovalTriStateCheckBox extends JCheckBox {
      *
      * @param selectionChanged callback, or {@code null} to clear it
      */
-    public void setSelectionChanged(Runnable selectionChanged) {
+    void setSelectionChanged(Runnable selectionChanged) {
         this.selectionChanged = selectionChanged == null ? () -> {
         } : selectionChanged;
     }
@@ -60,7 +60,7 @@ public final class ApprovalTriStateCheckBox extends JCheckBox {
     /**
      * Recomputes the checked and indeterminate state from the model.
      */
-    public void updateState() {
+    void updateState() {
         int total = model.entryCount();
         int allowed = model.allowedCount();
         partial = total > 0 && allowed > 0 && allowed < total;

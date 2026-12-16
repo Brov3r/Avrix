@@ -4,15 +4,9 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
-import javax.swing.JScrollBar;
-import javax.swing.SwingConstants;
 import javax.swing.UIManager;
-import javax.swing.plaf.basic.BasicCheckBoxUI;
-import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.TableCellRenderer;
 import java.awt.Color;
 import java.awt.Cursor;
-import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
@@ -20,9 +14,9 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 
 /**
- * Small, dependency-free dark theme used by the approval window.
+ * Small, dependency-free theme used by the approval window.
  */
-public final class ZomboidApprovalTheme {
+final class ZomboidApprovalTheme {
 
     /**
      * Main window background.
@@ -196,21 +190,32 @@ public final class ZomboidApprovalTheme {
         UIManager.put("TableHeader.background", HEADER);
         UIManager.put("TableHeader.foreground", MUTED);
         UIManager.put("TableHeader.font", BOLD_FONT.deriveFont(11.0f));
-        UIManager.put("TableHeader.cellBorder", BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER));
+        UIManager.put("TableHeader.cellBorder", BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER_STRONG),
+                BorderFactory.createEmptyBorder(9, 8, 9, 8)
+        ));
         UIManager.put("Label.foreground", TEXT);
         UIManager.put("Label.font", BASE_FONT);
         UIManager.put("Button.background", SURFACE_ALT);
         UIManager.put("Button.foreground", TEXT);
+        UIManager.put("Button.disabledText", MUTED);
         UIManager.put("Button.select", SELECTION);
         UIManager.put("Button.font", BOLD_FONT);
         UIManager.put("CheckBox.background", WINDOW);
         UIManager.put("CheckBox.foreground", TEXT);
+        UIManager.put("CheckBox.disabledText", MUTED);
         UIManager.put("CheckBox.font", BASE_FONT);
         UIManager.put("ComboBox.background", SURFACE_ALT);
         UIManager.put("ComboBox.foreground", TEXT);
+        UIManager.put("ComboBox.disabledForeground", MUTED);
         UIManager.put("ComboBox.selectionBackground", SELECTION);
         UIManager.put("ComboBox.selectionForeground", TEXT);
         UIManager.put("ComboBox.font", BASE_FONT);
+        UIManager.put("List.background", SURFACE_ALT);
+        UIManager.put("List.foreground", TEXT);
+        UIManager.put("List.selectionBackground", SELECTION);
+        UIManager.put("List.selectionForeground", TEXT);
+        UIManager.put("List.font", BASE_FONT);
         UIManager.put("ScrollBar.background", SURFACE);
         UIManager.put("ScrollBar.thumb", BORDER_STRONG);
         UIManager.put("ScrollBar.track", SURFACE);
@@ -222,43 +227,26 @@ public final class ZomboidApprovalTheme {
     }
 
     /**
-     * Creates a table header renderer that matches the dark surface.
-     *
-     * @return header renderer
-     */
-    public static TableCellRenderer headerRenderer() {
-        DefaultTableCellRenderer renderer = new DefaultTableCellRenderer();
-        renderer.setOpaque(true);
-        renderer.setBackground(HEADER);
-        renderer.setForeground(MUTED);
-        renderer.setFont(BOLD_FONT.deriveFont(11.0f));
-        renderer.setHorizontalAlignment(SwingConstants.CENTER);
-        renderer.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER_STRONG),
-                BorderFactory.createEmptyBorder(9, 8, 9, 8)
-        ));
-        return renderer;
-    }
-
-    /**
-     * Styles a rounded action button.
+     * Styles an action button using the current look and feel.
      *
      * @param button     button to style
      * @param background base background color
      * @param foreground text color
      */
     public static void styleButton(JButton button, Color background, Color foreground) {
-        button.setUI(new ApprovalButtonUi());
-        button.setOpaque(false);
-        button.setContentAreaFilled(false);
-        button.setBorderPainted(false);
-        button.setFocusPainted(false);
+        button.setOpaque(true);
+        button.setContentAreaFilled(true);
+        button.setBorderPainted(true);
+        button.setFocusPainted(true);
         button.setBackground(background);
         button.setForeground(foreground);
         button.setFont(BOLD_FONT);
         button.setIconTextGap(7);
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        button.setBorder(BorderFactory.createEmptyBorder(9, 17, 9, 17));
+        button.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDER_STRONG),
+                BorderFactory.createEmptyBorder(7, 15, 7, 15)
+        ));
 
         Color hover = blend(background, Color.WHITE, 0.08f);
         button.addMouseListener(new MouseAdapter() {
@@ -289,19 +277,13 @@ public final class ZomboidApprovalTheme {
     }
 
     /**
-     * Applies the modern dark checkbox style.
+     * Styles a checkbox using the current look and feel while keeping the theme colors.
      *
      * @param checkBox checkbox to style
      */
     public static void styleCheckBox(JCheckBox checkBox) {
-        checkBox.setUI(new BasicCheckBoxUI());
-        ApprovalCheckBoxIcon icon = new ApprovalCheckBoxIcon();
-        checkBox.setIcon(icon);
-        checkBox.setSelectedIcon(icon);
         checkBox.setOpaque(false);
-        checkBox.setFocusPainted(false);
-        checkBox.setBorderPainted(false);
-        checkBox.setContentAreaFilled(false);
+        checkBox.setFocusPainted(true);
         checkBox.setIconTextGap(8);
         checkBox.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         checkBox.setFont(BASE_FONT);
@@ -309,23 +291,20 @@ public final class ZomboidApprovalTheme {
     }
 
     /**
-     * Applies the dark combo box style used by the language selector.
+     * Styles the language selector using the current look and feel.
      *
      * @param comboBox combo box to style
      */
     public static void styleComboBox(JComboBox<?> comboBox) {
-        comboBox.setUI(new ApprovalComboBoxUi());
         comboBox.setOpaque(true);
         comboBox.setBackground(SURFACE_ALT);
         comboBox.setForeground(TEXT);
         comboBox.setFont(BASE_FONT);
-        comboBox.setFocusable(false);
         comboBox.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         comboBox.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(BORDER_STRONG),
                 BorderFactory.createEmptyBorder(4, 10, 4, 4)
         ));
-        comboBox.setRenderer(new ApprovalComboBoxRenderer());
         comboBox.setMaximumRowCount(Math.max(4, comboBox.getItemCount()));
     }
 
@@ -399,25 +378,6 @@ public final class ZomboidApprovalTheme {
         g2.dispose();
     }
 
-
-
-
-
-    /**
-     * Applies the modern dark scrollbar style.
-     *
-     * @param scrollBar scrollbar to style
-     */
-    public static void styleScrollBar(JScrollBar scrollBar) {
-        scrollBar.setUI(new ApprovalScrollBarUi());
-        scrollBar.setOpaque(false);
-        scrollBar.setBackground(SURFACE);
-        scrollBar.setForeground(BORDER_STRONG);
-        scrollBar.setPreferredSize(scrollBar.getOrientation() == SwingConstants.VERTICAL
-                ? new Dimension(10, 0)
-                : new Dimension(0, 10));
-    }
-
     /**
      * Blends two colors.
      *
@@ -436,6 +396,4 @@ public final class ZomboidApprovalTheme {
                 Math.max(0, Math.min(255, blue))
         );
     }
-
-
 }

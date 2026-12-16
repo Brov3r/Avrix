@@ -1,6 +1,5 @@
 package com.avrix.provider.zomboid.approval;
 
-import com.avrix.provider.zomboid.approval.ui.ApprovalTable;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -10,6 +9,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 
 import javax.swing.JDialog;
+import javax.swing.JTable;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import java.awt.Component;
@@ -213,13 +213,13 @@ class ZomboidSwingApprovalMainTest {
             ZomboidSwingApprovalMain.main(new String[0]);
         }
 
-        private static ApprovalTable findTable(Container parent) {
+        private static JTable findTable(Container parent) {
             for (Component component : parent.getComponents()) {
-                if (component instanceof ApprovalTable table && table.getRowCount() == 1) {
+                if (component instanceof JTable table && table.getRowCount() == 1) {
                     return table;
                 }
                 if (component instanceof Container container) {
-                    ApprovalTable table = findTable(container);
+                    JTable table = findTable(container);
                     if (table != null) {
                         return table;
                     }

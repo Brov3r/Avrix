@@ -1,7 +1,6 @@
 package com.avrix.provider.zomboid.approval;
 
 import com.avrix.provider.zomboid.approval.ui.ApprovalDialog;
-import com.avrix.provider.zomboid.approval.ui.ZomboidApprovalTheme;
 import com.avrix.utils.FatalErrors;
 
 import javax.swing.SwingUtilities;
@@ -60,7 +59,6 @@ public final class ZomboidSwingApprovalMain {
 
             try {
                 UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
-                ZomboidApprovalTheme.apply();
             } catch (Exception ignored) {
             }
 

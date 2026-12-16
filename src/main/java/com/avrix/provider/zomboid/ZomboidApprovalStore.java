@@ -31,17 +31,17 @@ final class ZomboidApprovalStore {
     private final Logger logger;
     private final Map<String, StoredDecision> approvals = new HashMap<>();
     private final Map<String, StoredDecision> unsavedDecisions = new HashMap<>();
+    private boolean loaded;
     private boolean storageAvailable = true;
 
     ZomboidApprovalStore(Path configRoot, Logger logger) {
         this.approvalsFile = configRoot.resolve(APPROVALS_FILE_NAME);
         // Keep category-based logging configuration unchanged after extracting the store.
         this.logger = logger;
-        prepareStorage();
-        loadApprovals();
     }
 
     StoredDecision get(String sha256) {
+        ensureLoaded();
         return approvals.get(sha256);
     }
 
@@ -50,6 +50,7 @@ final class ZomboidApprovalStore {
     }
 
     void remember(StoredDecision decision) {
+        ensureLoaded();
         approvals.put(decision.sha256(), decision);
         unsavedDecisions.put(decision.sha256(), decision);
     }
@@ -61,6 +62,7 @@ final class ZomboidApprovalStore {
     }
 
     String previousHash(String modId, String pluginId, String currentHash) {
+        ensureLoaded();
         // Matching only by mod ID would attribute another plugin's approval to a new archive in the same mod.
         if (pluginId.isBlank()) {
             return "";
@@ -75,12 +77,22 @@ final class ZomboidApprovalStore {
                 .orElse("");
     }
 
-    private void prepareStorage() {
+    private void ensureLoaded() {
+        if (loaded) {
+            return;
+        }
+        loaded = true;
+        loadApprovals();
+    }
+
+    private boolean prepareStorage() {
         try {
             Files.createDirectories(approvalsFile.getParent());
+            return true;
         } catch (IOException e) {
             storageAvailable = false;
             logger.warn("Failed to create plugin approval directory [{}]", approvalsFile.getParent(), e);
+            return false;
         }
     }
 
@@ -141,6 +153,9 @@ final class ZomboidApprovalStore {
 
         // File locks overlap rather than wait inside one JVM, so serialize local writers before locking on disk.
         synchronized (STORE_WRITE_LOCK) {
+            if (!prepareStorage()) {
+                return false;
+            }
             Path lockFile = approvalsFile.resolveSibling("plugin-approvals.lock");
             try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                     FileLock ignored = channel.lock()) {

@@ -167,6 +167,10 @@ intentionally disable Steam. After approval, the console accepts normal server c
 Archives from the trusted `plugins/` directory load without approval. Archives discovered through `jarPlugins` from
 active Workshop or local mods are subject to the approval policy.
 
+Manual plugins do not require the approval UI or reading saved approvals. Avrix checks an archive's SHA-256 during
+scanning and again before attachment; replacing an archive after its metadata has been read, even a local archive,
+requires a restart. These checks are not an atomicity guarantee.
+
 Set `-Davrix.plugin.policy=<value>` (before `-jar` for manual launches).
 
 | Policy | Behavior |
@@ -210,7 +214,8 @@ Optional frontend settings:
 
 `auto` uses the Swing window on a client. On a dedicated server it prefers the interactive console, falls back to the
 Swing window when AWT is available, and otherwise denies unknown archives. `console` prompts on standard input and
-supports piped input; `none` always denies. The timeout is in seconds, defaults to `600`, and is clamped to `30`–`3600`.
+supports piped input; `none` disables prompting and does not approve pending requests, but it does not override
+saved approvals or `allow-all`. The timeout is in seconds, defaults to `600`, and is clamped to `30`–`3600`.
 
 Piped approval also requires `policy=prompt` and `frontend=console`. Supply one answer per question, including whether
 to remember decisions. EOF accepts a final answer without a newline; with no answer it ends approval instead of waiting

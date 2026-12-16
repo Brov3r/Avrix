@@ -33,6 +33,8 @@ import java.awt.Graphics2D;
 import java.awt.GridBagLayout;
 import java.awt.Image;
 import java.awt.Toolkit;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
@@ -48,6 +50,7 @@ public final class ApprovalDialog {
     private static final int WINDOW_WIDTH = 980;
     private static final int WINDOW_HEIGHT = 620;
     private static final int HEADER_TEXT_WIDTH = WINDOW_WIDTH - 80;
+    private static final int HEADER_TEXT_GAP = 8;
 
     private ApprovalDialog() {
         throw new UnsupportedOperationException("ApprovalDialog utility class cannot be instantiated");
@@ -60,6 +63,7 @@ public final class ApprovalDialog {
      * @return user response
      */
     public static ZomboidApprovalResponse show(List<ZomboidApprovalEntry> entries) {
+        ZomboidApprovalTheme.apply();
         ApprovalMessages messages = new ApprovalMessages();
         ApprovalTableModel model = new ApprovalTableModel(entries, messages);
         AtomicReference<ZomboidApprovalResponse> result =
@@ -95,9 +99,8 @@ public final class ApprovalDialog {
             }
         });
         table.setUI(new ApprovalTableUI());
-        table.setTableHeader(new ApprovalTableHeader(table.getColumnModel()));
         table.setFillsViewportHeight(true);
-        table.setRowHeight(ApprovalColumns.BASE_ROW_HEIGHT);
+        table.setRowHeight(ApprovalTableModel.BASE_ROW_HEIGHT);
         table.updateRowHeights();
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setShowGrid(true);
@@ -112,19 +115,19 @@ public final class ApprovalDialog {
         table.setFont(ZomboidApprovalTheme.BASE_FONT);
         table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
         table.setDefaultRenderer(Object.class, new ApprovalCellRenderer());
-        table.getTableHeader().setDefaultRenderer(ZomboidApprovalTheme.headerRenderer());
         table.getTableHeader().setReorderingAllowed(false);
         table.getTableHeader().setResizingAllowed(true);
         table.getTableHeader().setPreferredSize(new Dimension(0, 38));
 
         TableColumnModel columns = table.getColumnModel();
-        configureColumn(columns.getColumn(ApprovalColumns.STATE), 90, 80, 120);
-        configureColumn(columns.getColumn(ApprovalColumns.MOD), 320, 180, Integer.MAX_VALUE);
-        configureColumn(columns.getColumn(ApprovalColumns.AUTHOR), 130, 90, Integer.MAX_VALUE);
-        configureColumn(columns.getColumn(ApprovalColumns.SIZE), 80, 60, 100);
+        configureColumn(columns.getColumn(ApprovalTableModel.STATE), 90, 80, 120);
+        configureColumn(columns.getColumn(ApprovalTableModel.MOD), 320, 180, Integer.MAX_VALUE);
+        configureColumn(columns.getColumn(ApprovalTableModel.AUTHOR), 130, 90, Integer.MAX_VALUE);
+        configureColumn(columns.getColumn(ApprovalTableModel.SIZE), 80, 60, 100);
 
-        columns.getColumn(ApprovalColumns.MOD).setCellRenderer(new ApprovalModNameRenderer());
-        columns.getColumn(ApprovalColumns.STATE).setCellRenderer(new ApprovalStatusBadgeRenderer(messages));
+        columns.getColumn(ApprovalTableModel.MOD).setCellRenderer(ApprovalCellRenderer.modNameRenderer());
+        columns.getColumn(ApprovalTableModel.STATE)
+                .setCellRenderer(ApprovalCellRenderer.statusBadgeRenderer(messages));
 
         ApprovalRowHeader rowHeader = new ApprovalRowHeader(table, model);
         ApprovalTriStateCheckBox selectAll = new ApprovalTriStateCheckBox(model);
@@ -155,24 +158,16 @@ public final class ApprovalDialog {
         scroll.setCorner(JScrollPane.UPPER_LEFT_CORNER, allowHeader);
         scroll.getVerticalScrollBar().setUnitIncrement(18);
         scroll.getHorizontalScrollBar().setUnitIncrement(18);
-        ZomboidApprovalTheme.styleScrollBar(scroll.getVerticalScrollBar());
-        ZomboidApprovalTheme.styleScrollBar(scroll.getHorizontalScrollBar());
         scroll.setMinimumSize(new Dimension(0, 0));
         scroll.setPreferredSize(new Dimension(WINDOW_WIDTH - 36, WINDOW_HEIGHT - 230));
 
         JLabel title = new JLabel(messages.get(ApprovalMessage.HEADER_TITLE));
         title.setFont(ZomboidApprovalTheme.TITLE_FONT);
         title.setForeground(ZomboidApprovalTheme.TEXT);
-        JLabel subtitle = new JLabel(ApprovalFormatting.htmlText(
-                messages.get(ApprovalMessage.HEADER_SUBTITLE),
-                HEADER_TEXT_WIDTH
-        ));
+        JLabel subtitle = new JLabel();
         subtitle.setFont(ZomboidApprovalTheme.SUBTITLE_FONT);
         subtitle.setForeground(ZomboidApprovalTheme.MUTED);
-        JLabel identityNote = new JLabel(ApprovalFormatting.htmlText(
-                messages.get(ApprovalMessage.HEADER_IDENTITY),
-                HEADER_TEXT_WIDTH
-        ));
+        JLabel identityNote = new JLabel();
         identityNote.setFont(ZomboidApprovalTheme.SMALL_FONT);
         identityNote.setForeground(ZomboidApprovalTheme.MUTED);
 
@@ -194,7 +189,6 @@ public final class ApprovalDialog {
         JCheckBox remember = new JCheckBox(messages.get(ApprovalMessage.REMEMBER_LABEL));
         ZomboidApprovalTheme.styleCheckBox(remember);
         remember.setToolTipText(messages.get(ApprovalMessage.REMEMBER_TOOLTIP));
-        remember.addItemListener(event -> table.repaint());
 
         JLabel rememberHint = new JLabel(messages.get(ApprovalMessage.REMEMBER_HINT));
         rememberHint.setForeground(ZomboidApprovalTheme.MUTED);
@@ -204,6 +198,12 @@ public final class ApprovalDialog {
         rememberRow.setOpaque(false);
         rememberRow.add(remember);
         rememberRow.add(rememberHint);
+        rememberHint.setVisible(!remember.isSelected());
+        remember.addItemListener(event -> {
+            rememberHint.setVisible(!remember.isSelected());
+            rememberRow.revalidate();
+            table.repaint();
+        });
 
         JButton allowAll = new JButton(messages.get(ApprovalMessage.BUTTON_ALLOW_ALL));
         JButton denyAll = new JButton(messages.get(ApprovalMessage.BUTTON_DENY_ALL));
@@ -274,29 +274,57 @@ public final class ApprovalDialog {
         root.add(scroll, BorderLayout.CENTER);
         root.add(footer, BorderLayout.SOUTH);
 
+        Runnable updateHeaderText = () -> {
+            int headingWidth = headingBlock.getWidth();
+            int textWidth = headingWidth > 0 ? headingWidth - HEADER_TEXT_GAP : HEADER_TEXT_WIDTH;
+            subtitle.setText(ApprovalFormatting.htmlText(
+                    messages.get(ApprovalMessage.HEADER_SUBTITLE),
+                    subtitle.getFontMetrics(subtitle.getFont()),
+                    textWidth
+            ));
+            identityNote.setText(ApprovalFormatting.htmlText(
+                    messages.get(ApprovalMessage.HEADER_IDENTITY),
+                    identityNote.getFontMetrics(identityNote.getFont()),
+                    textWidth
+            ));
+        };
+        headingBlock.addComponentListener(new ComponentAdapter() {
+            /**
+             * Rewraps the header texts when the dialog width changes.
+             *
+             * @param event component event
+             */
+            @Override
+            public void componentResized(ComponentEvent event) {
+                updateHeaderText.run();
+            }
+        });
+
         dialog.setContentPane(root);
         dialog.getRootPane().setDefaultButton(apply);
         dialog.setAlwaysOnTop(true);
+        updateHeaderText.run();
         dialog.pack();
 
+        int requiredWidth = minimumWidth(dialog, root, actionsRow);
+        Runnable updateMinimumWidth = () -> {
+            int currentRequired = minimumWidth(dialog, root, actionsRow);
+            dialog.setMinimumSize(new Dimension(currentRequired, 430));
+            if (dialog.getWidth() < currentRequired) {
+                dialog.setSize(currentRequired, dialog.getHeight());
+            }
+        };
+        dialog.setMinimumSize(new Dimension(requiredWidth, 430));
         Dimension screen = Toolkit.getDefaultToolkit().getScreenSize();
-        int width = Math.min(WINDOW_WIDTH, Math.max(760, screen.width - 100));
+        int width = Math.max(requiredWidth, Math.min(WINDOW_WIDTH, Math.max(760, screen.width - 100)));
         int height = Math.min(WINDOW_HEIGHT, Math.max(430, screen.height - 100));
-        dialog.setMinimumSize(new Dimension(760, 430));
         dialog.setSize(width, height);
         dialog.setLocationRelativeTo(null);
 
         Runnable applyLanguage = () -> {
             dialog.setTitle(messages.get(ApprovalMessage.WINDOW_TITLE));
             title.setText(messages.get(ApprovalMessage.HEADER_TITLE));
-            subtitle.setText(ApprovalFormatting.htmlText(
-                    messages.get(ApprovalMessage.HEADER_SUBTITLE),
-                    HEADER_TEXT_WIDTH
-            ));
-            identityNote.setText(ApprovalFormatting.htmlText(
-                    messages.get(ApprovalMessage.HEADER_IDENTITY),
-                    HEADER_TEXT_WIDTH
-            ));
+            updateHeaderText.run();
             remember.setText(messages.get(ApprovalMessage.REMEMBER_LABEL));
             remember.setToolTipText(messages.get(ApprovalMessage.REMEMBER_TOOLTIP));
             rememberHint.setText(messages.get(ApprovalMessage.REMEMBER_HINT));
@@ -306,6 +334,7 @@ public final class ApprovalDialog {
             cancel.setText(messages.get(ApprovalMessage.BUTTON_CANCEL));
             language.setToolTipText(messages.get(ApprovalMessage.LANGUAGE_TOOLTIP));
             selectAll.setToolTipText(messages.get(ApprovalMessage.TOOLTIP_SELECT_ALL));
+            updateMinimumWidth.run();
             table.languageChanged();
             dialog.revalidate();
             dialog.repaint();
@@ -367,6 +396,20 @@ public final class ApprovalDialog {
             graphics.dispose();
         }
         return image;
+    }
+
+    /**
+     * Computes the minimum dialog width that fits the footer actions and insets.
+     *
+     * @param dialog     dialog whose frame insets are included
+     * @param root       content root whose border insets are included
+     * @param actionsRow footer row with the language selector and action buttons
+     * @return minimum width in pixels, at least 760
+     */
+    private static int minimumWidth(JDialog dialog, JPanel root, JPanel actionsRow) {
+        return Math.max(760, actionsRow.getPreferredSize().width
+                + root.getInsets().left + root.getInsets().right
+                + dialog.getInsets().left + dialog.getInsets().right);
     }
 
     private static void configureColumn(TableColumn column, int width, int minWidth, int maxWidth) {

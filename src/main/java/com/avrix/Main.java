@@ -81,8 +81,8 @@ public final class Main {
                             Constants.NO_REDIRECT_FLAG_NAME
                     );
                 } else {
-                    // LoaderFactory has already created the approval frontend, so its prompt writer still references
-                    // the original stream and console approval remains visible after this redirect.
+                    // Approval settings were captured in LoaderFactory; an explicitly selected console frontend
+                    // keeps its prompt writer on the original stream so console approval stays visible after redirect.
                     context.redirectSystemStreams();
                 }
 

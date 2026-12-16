@@ -4,6 +4,7 @@ import com.avrix.provider.zomboid.approval.ApprovalMessage;
 import com.avrix.provider.zomboid.approval.ApprovalMessages;
 import com.avrix.provider.zomboid.approval.ZomboidApprovalEntry;
 import com.avrix.provider.zomboid.approval.MixinTargetInspector;
+import com.avrix.utils.DisplayText;
 import com.avrix.utils.FatalErrors;
 
 import javax.swing.JTable;
@@ -30,7 +31,7 @@ import java.util.concurrent.ExecutionException;
 /**
  * Table with expandable detail rows and full-value tooltips.
  */
-public final class ApprovalTable extends JTable {
+final class ApprovalTable extends JTable {
     /**
      * Localized messages.
      */
@@ -71,7 +72,7 @@ public final class ApprovalTable extends JTable {
      * @param model    approval table model
      * @param messages localized messages
      */
-    public ApprovalTable(ApprovalTableModel model, ApprovalMessages messages) {
+    ApprovalTable(ApprovalTableModel model, ApprovalMessages messages) {
         super(model);
         this.messages = messages;
         setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
@@ -87,7 +88,7 @@ public final class ApprovalTable extends JTable {
                 int row = rowAtPoint(event.getPoint());
                 int column = columnAtPoint(event.getPoint());
                 if (SwingUtilities.isLeftMouseButton(event) && event.getClickCount() == 1
-                        && model != null && row >= 0 && column == ApprovalColumns.MOD
+                        && model != null && row >= 0 && column == ApprovalTableModel.MOD
                         && !model.isDetailRow(row)) {
                     JViewport viewport = getParent() instanceof JViewport candidate
                             ? candidate
@@ -119,7 +120,7 @@ public final class ApprovalTable extends JTable {
                 ApprovalTableModel model = approvalModel();
                 int row = rowAtPoint(event.getPoint());
                 int column = columnAtPoint(event.getPoint());
-                boolean hand = model != null && row >= 0 && column == ApprovalColumns.MOD
+                boolean hand = model != null && row >= 0 && column == ApprovalTableModel.MOD
                         && !model.isDetailRow(row);
                 setCursor(Cursor.getPredefinedCursor(hand ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
             }
@@ -153,7 +154,7 @@ public final class ApprovalTable extends JTable {
         Rectangle rect = super.getCellRect(row, column, includeSpacing);
         ApprovalTableModel model = approvalModel();
         if (model != null && row >= 0 && row < getRowCount() && model.isDetailRow(row)) {
-            if (column == ApprovalColumns.STATE) {
+            if (column == ApprovalTableModel.STATE) {
                 rect.width = getColumnModel().getTotalColumnWidth();
             } else {
                 rect.width = 0;
@@ -219,19 +220,19 @@ public final class ApprovalTable extends JTable {
         }
 
         int entryIndex = model.entryIndex(row);
-        if (column == ApprovalColumns.MOD) {
+        if (column == ApprovalTableModel.MOD) {
             return model.isExpanded(entryIndex)
                     ? messages.get(ApprovalMessage.TOOLTIP_DETAILS_HIDE)
                     : messages.get(ApprovalMessage.TOOLTIP_DETAILS_SHOW);
         }
 
         ZomboidApprovalEntry entry = model.entryAt(entryIndex);
-        if (column == ApprovalColumns.STATE) {
+        if (column == ApprovalTableModel.STATE) {
             return entry.previousSha256().isBlank()
                     ? messages.get(ApprovalMessage.TOOLTIP_STATE_NEW)
                     : messages.format(ApprovalMessage.TOOLTIP_STATE_PREVIOUS, entry.previousSha256());
         }
-        if (column == ApprovalColumns.AUTHOR) {
+        if (column == ApprovalTableModel.AUTHOR) {
             return "<html><b>" + ApprovalFormatting.escapeHtml(entry.displayName()) + "</b><br/>"
                     + messages.format(
                             ApprovalMessage.LABEL_PLUGIN_ID,
@@ -243,7 +244,7 @@ public final class ApprovalTable extends JTable {
                     ) + "<br/>"
                     + messages.format(
                             ApprovalMessage.LABEL_AUTHOR,
-                            ApprovalFormatting.escapeHtml(ApprovalFormatting.blankToDash(entry.modAuthor()))
+                            ApprovalFormatting.escapeHtml(DisplayText.blankToDash(entry.modAuthor()))
                     ) + "<br/>"
                     + ApprovalFormatting.escapeHtml(entry.jarPath().toString()) + "<br/>"
                     + messages.format(
@@ -251,8 +252,8 @@ public final class ApprovalTable extends JTable {
                             ApprovalFormatting.escapeHtml(entry.sha256())
                     ) + "</html>";
         }
-        if (column == ApprovalColumns.SIZE) {
-            return ApprovalFormatting.formatSize(entry.size());
+        if (column == ApprovalTableModel.SIZE) {
+            return DisplayText.formatSize(entry.size());
         }
         return null;
     }
@@ -282,7 +283,7 @@ public final class ApprovalTable extends JTable {
      *
      * @param rowHeader row header
      */
-    public void setRowHeader(ApprovalRowHeader rowHeader) {
+    void setRowHeader(ApprovalRowHeader rowHeader) {
         this.rowHeader = rowHeader;
         refreshRowHeader();
     }
@@ -297,7 +298,7 @@ public final class ApprovalTable extends JTable {
     /**
      * Reloads localized column headers and invalidates cached detail panels.
      */
-    public void languageChanged() {
+    void languageChanged() {
         ApprovalTableModel model = approvalModel();
         if (model != null) {
             TableColumnModel columns = getColumnModel();
@@ -328,13 +329,15 @@ public final class ApprovalTable extends JTable {
     /**
      * Recomputes every row height from the current layout.
      */
-    public void updateRowHeights() {
+    void updateRowHeights() {
         ApprovalTableModel model = approvalModel();
         if (model == null) {
             return;
         }
         for (int row = 0; row < getRowCount(); row++) {
-            int height = model.isDetailRow(row) ? detailHeight(model.entryIndex(row)) : ApprovalColumns.BASE_ROW_HEIGHT;
+            int height = model.isDetailRow(row)
+                    ? detailHeight(model.entryIndex(row))
+                    : ApprovalTableModel.BASE_ROW_HEIGHT;
             if (getRowHeight(row) != height) {
                 setRowHeight(row, height);
             }
@@ -353,7 +356,7 @@ public final class ApprovalTable extends JTable {
      * @param entryIndex entry index
      * @return detail panel
      */
-    public ApprovalDetailPanel detailPanel(int entryIndex) {
+    ApprovalDetailPanel detailPanel(int entryIndex) {
         return detailPanels.computeIfAbsent(entryIndex, ignored -> {
             ApprovalTableModel model = approvalModel();
             ZomboidApprovalEntry entry = model.entryAt(entryIndex);
@@ -372,7 +375,7 @@ public final class ApprovalTable extends JTable {
      * <p>
      * This method must be called on the EDT. Cancellation is best-effort for filesystem operations already in progress.
      */
-    public void cancelInspections() {
+    void cancelInspections() {
         inspectionsCancelled = true;
         for (var worker : inspectionWorkers.values()) {
             worker.cancel(true);

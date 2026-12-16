@@ -1,11 +1,7 @@
 package com.avrix.provider.zomboid.approval.ui;
 
-import com.avrix.provider.zomboid.approval.ui.detail.ApprovalSectionElement;
-import com.avrix.provider.zomboid.approval.ui.detail.ApprovalTextElement;
-
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -46,26 +42,6 @@ final class ApprovalUiTestSupport {
 
     static List<String> contents(ApprovalDetailPanel panel) {
         panel.preferredHeight(1200);
-        try {
-            var elements = ApprovalDetailPanel.class.getDeclaredField("elements");
-            var lines = ApprovalTextElement.class.getDeclaredField("lines");
-            var title = ApprovalSectionElement.class.getDeclaredField("title");
-            elements.setAccessible(true);
-            lines.setAccessible(true);
-            title.setAccessible(true);
-            List<String> result = new ArrayList<>();
-            for (Object element : (List<?>) elements.get(panel)) {
-                if (element instanceof ApprovalTextElement) {
-                    for (Object line : (List<?>) lines.get(element)) {
-                        result.add((String) line);
-                    }
-                } else if (element instanceof ApprovalSectionElement) {
-                    result.add((String) title.get(element));
-                }
-            }
-            return result;
-        } catch (ReflectiveOperationException failure) {
-            throw new AssertionError("Cannot inspect the headless detail layout", failure);
-        }
+        return panel.textContents();
     }
 }

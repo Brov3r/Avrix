@@ -10,12 +10,12 @@ import java.awt.Rectangle;
 /**
  * Table UI that paints detail rows across the full table width while keeping BasicTableUI interaction.
  */
-public final class ApprovalTableUI extends BasicTableUI {
+final class ApprovalTableUI extends BasicTableUI {
 
     /**
      * Creates the table UI.
      */
-    public ApprovalTableUI() {
+    ApprovalTableUI() {
     }
 
     /**

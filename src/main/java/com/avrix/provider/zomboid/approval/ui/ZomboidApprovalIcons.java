@@ -16,7 +16,7 @@ import java.awt.geom.RoundRectangle2D;
  * <p>
  * Vector rendering keeps the icons crisp at every size and avoids bundled raster assets.
  */
-public final class ZomboidApprovalIcons {
+final class ZomboidApprovalIcons {
 
     private ZomboidApprovalIcons() {
         throw new UnsupportedOperationException("Icon utility class cannot be instantiated");
@@ -30,7 +30,7 @@ public final class ZomboidApprovalIcons {
      * @param color glyph color
      * @return scalable icon
      */
-    public static Icon icon(String name, int size, Color color) {
+    static Icon icon(String name, int size, Color color) {
         return new VectorIcon(name, Math.max(1, size), color);
     }
 
@@ -44,7 +44,7 @@ public final class ZomboidApprovalIcons {
      * @param size     square size in pixels
      * @param color    glyph color
      */
-    public static void paint(Graphics2D graphics, String name, int x, int y, int size, Color color) {
+    static void paint(Graphics2D graphics, String name, int x, int y, int size, Color color) {
         Graphics2D g2 = (Graphics2D) graphics.create();
         try {
             g2.translate(x, y);

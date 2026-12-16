@@ -28,6 +28,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * Applies the {@code avrix.plugin.policy} policy to plugin archives discovered from active Project Zomboid mods.
@@ -46,8 +47,9 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
 
     private final ZomboidApprovalStore store;
     private final Environment environment;
-    private final Policy policy;
-    private final ZomboidApprovalFrontend frontend;
+    private final Supplier<ZomboidApprovalFrontend> frontendSupplier;
+    private Policy policy;
+    private ZomboidApprovalFrontend frontend;
 
     private final Map<String, Boolean> sessionDecisions = new HashMap<>();
     private final Set<String> resolvedThisSession = new HashSet<>();
@@ -69,21 +71,38 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
             String policyValue,
             ZomboidApprovalFrontend frontend
     ) {
+        this(configRoot, environment, policyValue, () -> frontend, false);
+        resolveFrontend();
+    }
+
+    /**
+     * Creates an approval gate that opens its store and creates its frontend only when needed.
+     *
+     * @param configRoot       per-user directory for the persistent approval store
+     * @param environment      active runtime environment; also selects the effective mixins shown for approval
+     * @param policyValue      configured policy value, or {@code null} for the environment default
+     * @param frontendSupplier supplier of the frontend used to resolve pending archives
+     * @param captureConsole   whether an explicitly configured console frontend should be captured eagerly
+     * @throws NullPointerException if {@code configRoot} or {@code frontendSupplier} is null
+     */
+    ZomboidPluginApprovalGate(
+            Path configRoot,
+            Environment environment,
+            String policyValue,
+            Supplier<ZomboidApprovalFrontend> frontendSupplier,
+            boolean captureConsole
+    ) {
         Path normalizedConfigRoot = Objects.requireNonNull(configRoot, "Config root cannot be null")
                 .toAbsolutePath()
                 .normalize();
 
-        ZomboidApprovalFrontend resolvedFrontend = frontend != null
-                ? frontend
-                : ZomboidApprovalFrontend.denyAll();
-        this.frontend = resolvedFrontend;
+        this.frontendSupplier = Objects.requireNonNull(frontendSupplier, "Frontend supplier cannot be null");
         this.environment = environment == null ? Environment.CLIENT : environment;
-        this.policy = resolvePolicy(
-                this.environment,
-                policyValue,
-                resolvedFrontend.supportsInteractivePrompt()
-        );
-
+        this.policy = resolvePolicy(this.environment, policyValue);
+        if (captureConsole && this.policy == Policy.PROMPT) {
+            // Preserve the original stdout writer when console approval may prompt after stream redirection.
+            resolveFrontend();
+        }
         this.store = new ZomboidApprovalStore(normalizedConfigRoot, LOGGER);
         LOGGER.info("Workshop plugin approval policy: [{}]", policy.displayName);
     }
@@ -130,7 +149,7 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
         LOGGER.info("Waiting for user approval of {} plugin archive(s)", batch.size());
         ZomboidApprovalResponse response = null;
         try {
-            response = frontend.request(batch);
+            response = resolveFrontend().request(batch);
         } catch (Throwable throwable) {
             FatalErrors.rethrowIfFatal(throwable);
             LOGGER.error("Approval frontend failed; pending plugins will be skipped", throwable);
@@ -144,6 +163,27 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
         }
 
         store.flush();
+    }
+
+    private ZomboidApprovalFrontend resolveFrontend() {
+        ZomboidApprovalFrontend resolved = frontend;
+        if (resolved == null) {
+            resolved = frontendSupplier.get();
+            if (resolved == null) {
+                resolved = ZomboidApprovalFrontend.denyAll();
+            }
+            frontend = resolved;
+            if (policy == Policy.PROMPT
+                    && environment == Environment.SERVER
+                    && !resolved.supportsInteractivePrompt()) {
+                policy = Policy.DENY_NEW;
+                LOGGER.warn(
+                        "Plugin policy [prompt] has no interactive approval frontend on a dedicated server; "
+                                + "using [deny-new]"
+                );
+            }
+        }
+        return resolved;
     }
 
     private Status evaluateInternal(PluginArchive archive, Metadata metadata, String contentHash) {
@@ -181,6 +221,10 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
         StoredDecision stored = store.get(sha256);
         if (stored != null) {
             return stored.allow() ? Status.APPROVED : Status.DENIED;
+        }
+
+        if (policy == Policy.PROMPT && environment == Environment.SERVER && frontend == null) {
+            resolveFrontend();
         }
 
         if (policy == Policy.DENY_NEW) {
@@ -331,11 +375,7 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
         return hex.toString();
     }
 
-    private static Policy resolvePolicy(
-            Environment environment,
-            String policyValue,
-            boolean interactiveApproval
-    ) {
+    private static Policy resolvePolicy(Environment environment, String policyValue) {
         Policy fallback = environment == Environment.SERVER ? Policy.DENY_NEW : Policy.PROMPT;
         if (policyValue == null || policyValue.isBlank()) {
             return fallback;
@@ -351,13 +391,6 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
             }
         };
 
-        if (resolved == Policy.PROMPT && environment == Environment.SERVER && !interactiveApproval) {
-            LOGGER.warn(
-                    "Plugin policy [prompt] has no interactive approval frontend on a dedicated server; "
-                            + "using [deny-new]"
-            );
-            return Policy.DENY_NEW;
-        }
         if (resolved == Policy.ALLOW_ALL) {
             LOGGER.warn("Plugin policy [allow-all] is enabled; Workshop Java plugins will load without approval");
         }

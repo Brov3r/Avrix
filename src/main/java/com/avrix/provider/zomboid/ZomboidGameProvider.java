@@ -648,7 +648,10 @@ public class ZomboidGameProvider implements GameProvider {
      * Creates the Project Zomboid Workshop approval gate.
      * <p>
      * The environment is forwarded to the gate, which uses it to resolve the effective mixin list shown in the
-     * approval window and console.
+     * approval window and console. Policy and frontend launch properties are captured immediately; the approval
+     * store read is deferred, and frontend creation is deferred until the first unknown archive needs approval.
+     * An explicitly selected console frontend for a prompting policy captures the original output before stream
+     * redirection.
      *
      * @param cacheRoot   game cache directory
      * @param environment active runtime environment
@@ -657,16 +660,19 @@ public class ZomboidGameProvider implements GameProvider {
     @Override
     public synchronized PluginApprovalGate createApprovalGate(Path cacheRoot, Environment environment) {
         Environment resolvedEnvironment = environment == null ? getEnvironment() : environment;
+        String configuredFrontend = System.getProperty(ZomboidConstants.APPROVAL_FRONTEND_PROPERTY, "auto");
+        String policyValue = System.getProperty(ZomboidConstants.PLUGIN_POLICY_PROPERTY);
         return new ZomboidPluginApprovalGate(
                 getConfigRoot(),
                 resolvedEnvironment,
-                System.getProperty(ZomboidConstants.PLUGIN_POLICY_PROPERTY),
-                createApprovalFrontend(resolvedEnvironment)
+                policyValue,
+                () -> createApprovalFrontend(resolvedEnvironment, configuredFrontend),
+                "console".equals(normalizeFrontendMode(configuredFrontend))
         );
     }
 
     /**
-     * Selects the approval frontend from {@code avrix.approval.frontend}.
+     * Selects the approval frontend from an already captured configuration.
      * <p>
      * {@code auto} uses the Swing window on a client. On a dedicated server it prefers an interactive console, falls
      * back to the Swing window when the original configuration and display environment allow it, and otherwise
@@ -674,10 +680,10 @@ public class ZomboidGameProvider implements GameProvider {
      * {@code console}, and {@code none} values are honored on any environment.
      *
      * @param environment active runtime environment
+     * @param configured  captured configured frontend value
      * @return approval frontend
      */
-    private ZomboidApprovalFrontend createApprovalFrontend(Environment environment) {
-        String configured = System.getProperty(ZomboidConstants.APPROVAL_FRONTEND_PROPERTY, "auto");
+    private ZomboidApprovalFrontend createApprovalFrontend(Environment environment, String configured) {
         if ("auto".equals(normalizeFrontendMode(configured)) && environment == Environment.SERVER) {
             Console console = System.console();
             if (console != null && console.isTerminal()) {
