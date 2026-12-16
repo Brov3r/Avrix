@@ -61,6 +61,7 @@ public class DefaultPluginManager implements PluginManager {
     private static final Logger LOGGER = LoggerFactory.getLogger(DefaultPluginManager.class);
 
     private static final int MAX_CLASSPATH_CONFLICT_WARNINGS = 10;
+    private static final String ALREADY_LOADING_REASON = "Plugin is already being loaded";
 
     private final LoaderConfig config;
     private final KnotClassLoader classLoader;
@@ -79,6 +80,7 @@ public class DefaultPluginManager implements PluginManager {
     private final Set<String> mixinsRegisteredPlugins = ConcurrentHashMap.newKeySet();
     private final Set<String> iconlessPlugins = ConcurrentHashMap.newKeySet();
     private final Set<String> preparedPlugins = ConcurrentHashMap.newKeySet();
+    private final Set<String> failedMixinPlugins = ConcurrentHashMap.newKeySet();
     private final Map<String, Object> pluginLocks = new ConcurrentHashMap<>();
     private final List<String> loadedPluginOrder = new ArrayList<>();
     private final Map<String, ClasspathResourceUsage> classpathResourceUsage = new ConcurrentHashMap<>();
@@ -237,6 +239,7 @@ public class DefaultPluginManager implements PluginManager {
             throw new IllegalStateException("PluginManager is not initialized. Call init() first.");
         }
 
+        long discoveryStart = System.nanoTime();
         resetClasspathConflicts();
         synchronized (loadResultsLock) {
             loadResults.clear();
@@ -252,8 +255,9 @@ public class DefaultPluginManager implements PluginManager {
             return;
         }
 
+        long parseStart = System.nanoTime();
         CandidateSet candidateSet = new CandidateSet(config.strict());
-        List<PendingCandidate> pendingCandidates = new ArrayList<>();
+        List<ParsedPlugin> pendingCandidates = new ArrayList<>();
 
         for (ParsedPlugin parsedPlugin : parsePluginMetadata(pluginArchives, disabledPlugins)) {
             PluginArchive archive = parsedPlugin.archive();
@@ -304,34 +308,30 @@ public class DefaultPluginManager implements PluginManager {
                 continue;
             }
 
-            String contentHash = null;
-            if (!archive.trusted()) {
-                try {
-                    contentHash = sha256(pluginFile.toPath());
-                } catch (IOException e) {
-                    LOGGER.warn("Failed to hash plugin [{}] archive [{}]. Skipping. Reason: {}",
-                            metadata.id(), pluginFileName, e.getMessage());
-                    recordLoadResult(PluginLoadResult.failed(metadata.id(), e));
-                    continue;
-                }
-            }
-
-            PluginApprovalGate.Status approvalStatus = approvalGate.evaluate(archive, metadata, contentHash);
-            if (approvalStatus == PluginApprovalGate.Status.PENDING) {
-                pendingCandidates.add(new PendingCandidate(parsedPlugin, contentHash));
+            if (parsedPlugin.hashFailure() != null) {
+                Throwable failure = parsedPlugin.hashFailure();
+                LOGGER.warn("Failed to hash plugin [{}] archive [{}]. Skipping. Reason: {}",
+                        metadata.id(), pluginFileName, failure.getMessage());
+                recordLoadResult(PluginLoadResult.failed(metadata.id(), failure));
                 continue;
             }
-            if (approvalStatus == PluginApprovalGate.Status.DENIED) {
+
+            String contentHash = parsedPlugin.sha256();
+            String gateHash = archive.trusted() ? null : contentHash;
+            PluginApprovalGate.Status approvalStatus = approvalGate.evaluate(archive, metadata, gateHash);
+            if (approvalStatus == PluginApprovalGate.Status.APPROVED) {
+                if (!archive.trusted() && contentHash != null) {
+                    approvedHashes.put(archiveHashKey(pluginFile.toPath()), contentHash);
+                }
+                if (!candidateSet.add(parsedPlugin)) {
+                    recordLoadResult(PluginLoadResult.skipped(metadata.id(), "Duplicate plugin identifier"));
+                }
+            } else if (approvalStatus == PluginApprovalGate.Status.PENDING) {
+                pendingCandidates.add(parsedPlugin);
+            } else {
                 LOGGER.info("Skipping plugin [{}] from source [{}]: Denied by plugin policy",
                         metadata.id(), archive.sourceId());
                 recordLoadResult(PluginLoadResult.skipped(metadata.id(), "Denied by plugin policy"));
-                continue;
-            }
-            if (contentHash != null) {
-                approvedHashes.put(archiveHashKey(pluginFile.toPath()), contentHash);
-            }
-            if (!candidateSet.add(parsedPlugin, archive)) {
-                recordLoadResult(PluginLoadResult.skipped(metadata.id(), "Duplicate plugin identifier"));
             }
         }
 
@@ -342,37 +342,35 @@ public class DefaultPluginManager implements PluginManager {
             LOGGER.error("Failed to resolve pending plugin approvals; unapproved archives will be skipped", throwable);
         }
 
-        for (PendingCandidate pending : pendingCandidates) {
-            ParsedPlugin parsedPlugin = pending.parsedPlugin();
+        for (ParsedPlugin parsedPlugin : pendingCandidates) {
             PluginArchive archive = parsedPlugin.archive();
             Metadata metadata = parsedPlugin.metadata();
             File pluginFile = archive.file();
 
-            String currentHash = pending.sha256();
-            if (!archive.trusted()) {
-                try {
-                    currentHash = sha256(pluginFile.toPath());
-                } catch (IOException e) {
-                    LOGGER.warn("Failed to re-hash pending plugin [{}] archive [{}]. Skipping. Reason: {}",
-                            metadata.id(), pluginFile.getName(), e.getMessage());
-                    recordLoadResult(PluginLoadResult.failed(metadata.id(), e));
-                    continue;
-                }
-                if (pending.sha256() != null && !pending.sha256().equals(currentHash)) {
-                    LOGGER.warn("Plugin [{}] archive [{}] changed while approval was pending; "
-                                    + "skipping it for this launch",
-                            metadata.id(), pluginFile);
-                    recordLoadResult(PluginLoadResult.skipped(metadata.id(), "Archive changed during approval"));
-                    continue;
-                }
+            String currentHash;
+            try {
+                currentHash = hashArchive(pluginFile.toPath());
+            } catch (IOException e) {
+                LOGGER.warn("Failed to re-hash pending plugin [{}] archive [{}]. Skipping. Reason: {}",
+                        metadata.id(), pluginFile.getName(), e.getMessage());
+                recordLoadResult(PluginLoadResult.failed(metadata.id(), e));
+                continue;
+            }
+            if (!parsedPlugin.sha256().equals(currentHash)) {
+                LOGGER.warn("Plugin [{}] archive [{}] changed while approval was pending; "
+                                + "skipping it for this launch",
+                        metadata.id(), pluginFile);
+                recordLoadResult(PluginLoadResult.skipped(metadata.id(), "Archive changed during approval"));
+                continue;
             }
 
-            PluginApprovalGate.Status approvalStatus = approvalGate.evaluate(archive, metadata, currentHash);
+            String gateHash = archive.trusted() ? null : currentHash;
+            PluginApprovalGate.Status approvalStatus = approvalGate.evaluate(archive, metadata, gateHash);
             if (approvalStatus == PluginApprovalGate.Status.APPROVED) {
-                if (currentHash != null) {
+                if (!archive.trusted()) {
                     approvedHashes.put(archiveHashKey(pluginFile.toPath()), currentHash);
                 }
-                if (!candidateSet.add(parsedPlugin, archive)) {
+                if (!candidateSet.add(parsedPlugin)) {
                     recordLoadResult(PluginLoadResult.skipped(metadata.id(), "Duplicate plugin identifier"));
                 }
             } else {
@@ -383,8 +381,23 @@ public class DefaultPluginManager implements PluginManager {
             }
         }
 
-        Map<String, Metadata> declaredMetadata = new HashMap<>();
-        candidateSet.candidates.forEach(metadata -> declaredMetadata.put(metadata.id(), metadata));
+        for (Metadata candidate : candidateSet.candidates) {
+            PluginData active = plugins.get(candidate.id());
+            if (active != null && !active.metadata().version().equals(candidate.version())) {
+                String activeVersion = active.metadata().version();
+                LOGGER.info(
+                        "Ignoring candidate plugin [{}] version [{}]: active version [{}] is already loaded",
+                        candidate.id(), candidate.version(), activeVersion
+                );
+                recordLoadResult(PluginLoadResult.skipped(
+                        candidate.id(),
+                        "Active version " + activeVersion + " already loaded; candidate version "
+                                + candidate.version() + " ignored"
+                ));
+            }
+        }
+
+        long resolveStart = System.nanoTime();
         List<Metadata> resolutionCandidates = runtimeCandidates(candidateSet.candidates);
 
         List<Metadata> sortedPlugins;
@@ -416,9 +429,11 @@ public class DefaultPluginManager implements PluginManager {
             return;
         }
 
+        long attachStart = System.nanoTime();
         List<PluginData> attachedContainers = new ArrayList<>(sortedPlugins.size());
         for (Metadata resolved : sortedPlugins) {
-            Metadata meta = declaredMetadata.getOrDefault(resolved.id(), resolved);
+            ParsedPlugin selected = candidateSet.selected.get(resolved.id());
+            Metadata meta = selected != null ? selected.metadata() : resolved;
             if (corePlugins.stream().anyMatch(core -> core.id().equals(meta.id()))) {
                 continue;
             }
@@ -428,12 +443,16 @@ public class DefaultPluginManager implements PluginManager {
                 continue;
             }
 
+            if (skipReentrantLoad(meta.id())) {
+                continue;
+            }
+
             if (skipUnavailableDependencies(meta, attachedPlugins, "attached")) {
                 continue;
             }
 
-            File pluginFile = candidateSet.files.get(meta.id());
-            boolean iconPresent = Boolean.TRUE.equals(candidateSet.iconPresent.get(meta.id()));
+            File pluginFile = selected != null ? selected.archive().file() : null;
+            boolean iconPresent = selected != null && selected.iconPresent();
             if (!iconPresent) {
                 iconlessPlugins.add(meta.id());
             }
@@ -449,11 +468,7 @@ public class DefaultPluginManager implements PluginManager {
                     if (closed) {
                         throw new IllegalStateException("PluginManager is closed");
                     }
-                    if (attachPlugin(
-                            container,
-                            candidateSet.classEntries.get(meta.id()),
-                            Boolean.TRUE.equals(candidateSet.multiRelease.get(meta.id()))
-                    )) {
+                    if (attachPlugin(container, selected)) {
                         attachedContainers.add(container);
                     }
                 }
@@ -469,6 +484,7 @@ public class DefaultPluginManager implements PluginManager {
             }
         }
 
+        long registerStart = System.nanoTime();
         List<PluginData> preparedContainers = new ArrayList<>(attachedContainers.size());
         for (PluginData container : attachedContainers) {
             String pluginId = container.metadata().id();
@@ -503,6 +519,7 @@ public class DefaultPluginManager implements PluginManager {
             }
         }
 
+        long startTime = System.nanoTime();
         for (PluginData container : preparedContainers) {
             String pluginId = container.metadata().id();
             try {
@@ -532,10 +549,23 @@ public class DefaultPluginManager implements PluginManager {
                 }
             }
         }
+        long endTime = System.nanoTime();
 
         logLoadSummary();
         LOGGER.info("Plugin manager active with {} user plugin(s) and {} core component(s).",
                 plugins.size(), corePlugins.size());
+        if (LOGGER.isDebugEnabled()) {
+            LOGGER.debug(
+                    "Plugin load phases (ms): discovery={}, parse+gate={}, resolve={}, attach={}, "
+                            + "register={}, start={}",
+                    TimeUnit.NANOSECONDS.toMillis(parseStart - discoveryStart),
+                    TimeUnit.NANOSECONDS.toMillis(resolveStart - parseStart),
+                    TimeUnit.NANOSECONDS.toMillis(attachStart - resolveStart),
+                    TimeUnit.NANOSECONDS.toMillis(registerStart - attachStart),
+                    TimeUnit.NANOSECONDS.toMillis(startTime - registerStart),
+                    TimeUnit.NANOSECONDS.toMillis(endTime - startTime)
+            );
+        }
     }
 
     /**
@@ -569,6 +599,9 @@ public class DefaultPluginManager implements PluginManager {
      * @return descriptor used only for dependency resolution, never for publishing a new plugin
      */
     private static Metadata resolutionMetadata(Metadata metadata, Set<String> runningIds, boolean running) {
+        if (!running && runningIds.isEmpty()) {
+            return metadata;
+        }
         return new Metadata(
                 metadata.schema(), metadata.name(), metadata.description(), metadata.id(), metadata.version(),
                 metadata.environment(), metadata.authors(), metadata.license(), metadata.contacts(),
@@ -632,6 +665,15 @@ public class DefaultPluginManager implements PluginManager {
             return ParsedPlugin.disabled(archive);
         }
 
+        String contentHash = null;
+        Throwable hashFailure = null;
+        try {
+            contentHash = hashArchive(pluginFile.toPath());
+        } catch (Throwable failure) {
+            FatalErrors.rethrowIfFatal(failure);
+            hashFailure = failure;
+        }
+
         try {
             PluginManifestParser.ParsedJarManifest manifest = manifestParser.fromJarFileWithClassEntries(
                     pluginFile.toPath(),
@@ -643,7 +685,9 @@ public class DefaultPluginManager implements PluginManager {
                     manifest.metadata(),
                     manifest.classEntries(),
                     manifest.multiRelease(),
-                    manifest.iconPresent()
+                    manifest.iconPresent(),
+                    contentHash,
+                    hashFailure
             );
         } catch (Throwable throwable) {
             FatalErrors.rethrowIfFatal(throwable);
@@ -659,6 +703,8 @@ public class DefaultPluginManager implements PluginManager {
      * @param classEntries         class resource paths from the same archive
      * @param multiRelease         whether the archive is a multi-release JAR
      * @param iconPresent          whether the archive contains the configured icon
+     * @param sha256               content fingerprint captured before manifest parsing, or {@code null} on failure
+     * @param hashFailure          content hashing failure, or {@code null}
      * @param failure              parsing failure, or {@code null}
      * @param disabledByFileName   whether the archive name is listed in the disabled plugin file
      */
@@ -668,12 +714,14 @@ public class DefaultPluginManager implements PluginManager {
             List<String> classEntries,
             boolean multiRelease,
             boolean iconPresent,
+            String sha256,
+            Throwable hashFailure,
             Throwable failure,
             boolean disabledByFileName
     ) {
 
         private static ParsedPlugin disabled(PluginArchive archive) {
-            return new ParsedPlugin(archive, null, List.of(), false, false, null, true);
+            return new ParsedPlugin(archive, null, List.of(), false, false, null, null, null, true);
         }
 
         private static ParsedPlugin parsed(
@@ -681,23 +729,17 @@ public class DefaultPluginManager implements PluginManager {
                 Metadata metadata,
                 List<String> classEntries,
                 boolean multiRelease,
-                boolean iconPresent
+                boolean iconPresent,
+                String sha256,
+                Throwable hashFailure
         ) {
-            return new ParsedPlugin(archive, metadata, classEntries, multiRelease, iconPresent, null, false);
+            return new ParsedPlugin(
+                    archive, metadata, classEntries, multiRelease, iconPresent, sha256, hashFailure, null, false);
         }
 
         private static ParsedPlugin failed(PluginArchive archive, Throwable failure) {
-            return new ParsedPlugin(archive, null, List.of(), false, false, failure, false);
+            return new ParsedPlugin(archive, null, List.of(), false, false, null, null, failure, false);
         }
-    }
-
-    /**
-     * Pending archive retained until the approval gate resolves its batch.
-     *
-     * @param parsedPlugin parsed archive data
-     * @param sha256       hash used for the first approval attempt, or {@code null} for trusted archives
-     */
-    private record PendingCandidate(ParsedPlugin parsedPlugin, String sha256) {
     }
 
     /**
@@ -709,11 +751,7 @@ public class DefaultPluginManager implements PluginManager {
     private static final class CandidateSet {
         private final boolean strict;
         private final List<Metadata> candidates = new ArrayList<>();
-        private final Map<String, File> files = new HashMap<>();
-        private final Map<String, Boolean> trusted = new HashMap<>();
-        private final Map<String, List<String>> classEntries = new HashMap<>();
-        private final Map<String, Boolean> multiRelease = new HashMap<>();
-        private final Map<String, Boolean> iconPresent = new HashMap<>();
+        private final Map<String, ParsedPlugin> selected = new HashMap<>();
 
         /**
          * Creates a candidate set for the active load mode.
@@ -731,15 +769,16 @@ public class DefaultPluginManager implements PluginManager {
          * the first archive and reports the later archive as skipped by returning {@code false}.
          *
          * @param parsedPlugin parsed archive data
-         * @param archive      approved archive descriptor
          * @return {@code true} when the archive was added to the candidate set
          */
-        private boolean add(ParsedPlugin parsedPlugin, PluginArchive archive) {
+        private boolean add(ParsedPlugin parsedPlugin) {
+            PluginArchive archive = parsedPlugin.archive();
             Metadata metadata = parsedPlugin.metadata();
             File pluginFile = archive.file();
             String pluginId = metadata.id();
-            File existingFile = files.get(pluginId);
-            boolean existingTrusted = Boolean.TRUE.equals(trusted.get(pluginId));
+            ParsedPlugin existing = selected.get(pluginId);
+            File existingFile = existing != null ? existing.archive().file() : null;
+            boolean existingTrusted = existing != null && existing.archive().trusted();
 
             if (existingFile != null && existingTrusted != archive.trusted()) {
                 if (existingTrusted) {
@@ -751,11 +790,7 @@ public class DefaultPluginManager implements PluginManager {
                     );
                     candidates.removeIf(candidate -> candidate.id().equals(pluginId));
                     candidates.add(metadata);
-                    files.put(pluginId, pluginFile);
-                    trusted.put(pluginId, archive.trusted());
-                    classEntries.put(pluginId, parsedPlugin.classEntries());
-                    multiRelease.put(pluginId, parsedPlugin.multiRelease());
-                    iconPresent.put(pluginId, parsedPlugin.iconPresent());
+                    selected.put(pluginId, parsedPlugin);
                     return true;
                 }
                 LOGGER.warn(
@@ -778,11 +813,7 @@ public class DefaultPluginManager implements PluginManager {
             }
 
             candidates.add(metadata);
-            files.put(pluginId, pluginFile);
-            trusted.put(pluginId, archive.trusted());
-            classEntries.put(pluginId, parsedPlugin.classEntries());
-            multiRelease.put(pluginId, parsedPlugin.multiRelease());
-            iconPresent.put(pluginId, parsedPlugin.iconPresent());
+            selected.put(pluginId, parsedPlugin);
             LOGGER.debug("Candidate plugin discovered: [{}] ({}@{})", metadata.name(), pluginId, metadata.version());
             return true;
         }
@@ -791,6 +822,9 @@ public class DefaultPluginManager implements PluginManager {
     /**
      * Loads an individual plugin into the flat {@link KnotClassLoader}, registers its mixins,
      * instantiates the entrypoint class, and executes {@link Plugin#onInitialize(PluginData)}.
+     *
+     * <p>A re-entrant call for a plugin ID whose lifecycle lock is already held by the current thread is recorded as
+     * skipped instead of starting a second instance.
      *
      * @param container plugin metadata and file container
      * @throws IllegalStateException if the manager is closed or not initialized, the environment is incompatible,
@@ -824,8 +858,12 @@ public class DefaultPluginManager implements PluginManager {
                         "Cannot load user plugin '" + id + "' without a physical JAR file"
                 ));
 
+        Object lock = pluginLock(id);
         try {
-            synchronized (pluginLock(id)) {
+            if (skipReentrantLoad(id)) {
+                return;
+            }
+            synchronized (lock) {
                 if (closed) {
                     throw new IllegalStateException("PluginManager is closed");
                 }
@@ -857,26 +895,29 @@ public class DefaultPluginManager implements PluginManager {
     }
 
     /**
-     * Attaches a plugin archive, registers its mixins, and marks it ready for startup.
+     * Reports a load request that re-enters the lifecycle lock already held by the current thread.
      *
-     * @param container plugin metadata and file container
-     * @return {@code true} if the plugin is ready for startup, {@code false} if it is already loaded
-     * @throws MalformedURLException if the plugin archive cannot be converted to a URL
+     * @param pluginId identifier whose per-plugin lifecycle lock may already be held
+     * @return {@code true} when the request was recorded as skipped
      */
-    private boolean preparePlugin(PluginData container) throws MalformedURLException {
-        return preparePlugin(container, null);
+    private boolean skipReentrantLoad(String pluginId) {
+        if (!Thread.holdsLock(pluginLock(pluginId))) {
+            return false;
+        }
+        recordLoadResult(PluginLoadResult.skipped(pluginId, ALREADY_LOADING_REASON));
+        LOGGER.debug("Skipping re-entrant load request for plugin [{}]", pluginId);
+        return true;
     }
 
     /**
      * Attaches a plugin archive, registers its mixins, and marks it ready for startup.
      *
-     * @param container    plugin metadata and file container
-     * @param classEntries class entries collected while parsing the manifest, or {@code null} when unavailable
+     * @param container plugin metadata and file container
      * @return {@code true} if the plugin is ready for startup, {@code false} if it is already loaded
      * @throws IllegalStateException if the plugin has no physical JAR file
      * @throws MalformedURLException if the plugin archive cannot be converted to a URL
      */
-    private boolean preparePlugin(PluginData container, List<String> classEntries) throws MalformedURLException {
+    private boolean preparePlugin(PluginData container) throws MalformedURLException {
         String id = container.metadata().id();
 
         if (plugins.containsKey(id)) {
@@ -887,7 +928,7 @@ public class DefaultPluginManager implements PluginManager {
             return true;
         }
 
-        if (!attachPlugin(container, classEntries, null)) {
+        if (!attachPlugin(container, null)) {
             return false;
         }
         registerMixins(container);
@@ -897,20 +938,15 @@ public class DefaultPluginManager implements PluginManager {
     }
 
     /**
-     * Attaches a plugin archive using optionally pre-computed archive flags.
+     * Attaches a plugin archive using pre-parsed metadata when available.
      *
-     * @param container    plugin metadata and file container
-     * @param classEntries class entries collected while parsing the manifest, or {@code null} when unavailable
-     * @param multiRelease known multi-release flag, or {@code null} when it must be detected
+     * @param container plugin metadata and file container
+     * @param parsed    pre-parsed archive data, or {@code null} for direct loads
      * @return {@code true} if the archive is attached, {@code false} if the plugin is already loaded
-     * @throws IllegalStateException if the plugin has no physical JAR file
+     * @throws IllegalStateException if the plugin has no physical JAR file or the archive changed
      * @throws MalformedURLException if the plugin archive cannot be converted to a URL
      */
-    private boolean attachPlugin(
-            PluginData container,
-            List<String> classEntries,
-            Boolean multiRelease
-    ) throws MalformedURLException {
+    private boolean attachPlugin(PluginData container, ParsedPlugin parsed) throws MalformedURLException {
         Metadata meta = container.metadata();
         String id = meta.id();
 
@@ -924,48 +960,54 @@ public class DefaultPluginManager implements PluginManager {
 
         Path jarPath = jarFile.toPath();
         validateRuntimeDependencies(meta, false);
-        ArchiveInspection inspection = inspectArchive(
-                container, classEntries == null && !attachedArchives.containsKey(id));
+        boolean collectEntries = parsed == null && !attachedArchives.containsKey(id);
+        ArchiveInspection inspection = inspectArchive(container, parsed, collectEntries);
         AttachedArchive archive = inspection.identity();
+        String expectedHash = parsed != null
+                ? parsed.sha256()
+                : approvedHashes.get(archiveHashKey(jarPath));
         AttachedArchive previous = attachedArchives.get(id);
         if (previous != null) {
             requireSameArchive(id, previous, archive);
+            requireExpectedHash(jarFile, expectedHash, archive);
+            if (!attachedPlugins.contains(id)) {
+                throw new IllegalStateException("Plugin [" + id + "] archive [" + jarPath
+                        + "] was published to the classpath but attachment did not complete; restart required");
+            }
             return true;
         }
-        String expectedHash = approvedHashes.get(archiveHashKey(jarPath));
-        if (expectedHash != null) {
-            String currentHash = archive.sha256();
-            if (!expectedHash.equals(currentHash)) {
-                throw new IllegalStateException("JAR changed between approval and load for [" + jarFile
-                        + "] — expected " + expectedHash + ", got " + currentHash);
-            }
-        }
+        requireExpectedHash(jarFile, expectedHash, archive);
 
-        List<String> effectiveClassEntries = classEntries != null ? classEntries : inspection.classEntries();
+        List<String> effectiveClassEntries = inspection.classEntries();
         URL jarUrl = jarFile.toURI().toURL();
         synchronized (attachmentLock) {
             if (closed) {
                 throw new IllegalStateException("PluginManager is closed");
             }
+            PluginResourceCache.invalidate(jarPath);
+            boolean attached = false;
             try {
-                if (classEntries != null && multiRelease != null) {
-                    if (classEntries.isEmpty()) {
+                if (parsed != null) {
+                    if (effectiveClassEntries.isEmpty()) {
                         classLoader.addURL(jarUrl, false);
                     } else {
-                        classLoader.addURL(jarUrl, true, classEntries, multiRelease);
+                        classLoader.addURL(jarUrl, true, effectiveClassEntries, parsed.multiRelease());
                     }
                 } else {
                     classLoader.addURL(jarUrl, !activeMixins(meta).isEmpty());
                 }
+                attached = true;
             } finally {
-                // A failed indexer may still have attached its URL; never permit a different archive to reuse its ID.
-                if (List.of(classLoader.getURLs()).contains(jarUrl)) {
-                    attachedArchives.put(id, archive);
-                    attachedPlugins.add(id);
+                // A failed indexer may still have attached its URL; preserve identity without claiming success.
+                if (containsUrl(classLoader.getURLs(), jarUrl)) {
+                    attachedArchives.putIfAbsent(id, archive);
                     recordClasspathUsage(id, effectiveClassEntries);
+                    if (attached) {
+                        attachedPlugins.add(id);
+                    }
                 }
             }
-            if (!attachedPlugins.contains(id)) {
+            if (!attached || !attachedPlugins.contains(id)) {
                 throw new IllegalStateException(
                         "Classloader did not attach plugin [" + id + "] archive [" + jarPath + "]");
             }
@@ -973,6 +1015,41 @@ public class DefaultPluginManager implements PluginManager {
 
         LOGGER.debug("Attached plugin archive [{}] ({})", meta.name(), id);
         return true;
+    }
+
+    /**
+     * Checks whether the classloader URLs contain the given archive URL, searching from the end.
+     *
+     * @param urls   classloader URL snapshot
+     * @param target archive URL to find
+     * @return {@code true} when the URL is present
+     */
+    private static boolean containsUrl(URL[] urls, URL target) {
+        for (int index = urls.length - 1; index >= 0; index--) {
+            if (target.equals(urls[index])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Verifies that an archive still matches the expected content fingerprint.
+     *
+     * @param jarFile      archive file used in diagnostics
+     * @param expectedHash expected content fingerprint, or {@code null} when no check is required
+     * @param archive      inspected archive identity carrying the current fingerprint
+     * @throws IllegalStateException if the current fingerprint differs from the expected one
+     */
+    private static void requireExpectedHash(File jarFile, String expectedHash, AttachedArchive archive) {
+        if (expectedHash == null) {
+            return;
+        }
+        String currentHash = archive.sha256();
+        if (!expectedHash.equals(currentHash)) {
+            throw new IllegalStateException("JAR changed between approval and load for [" + jarFile
+                    + "] — expected " + expectedHash + ", got " + currentHash);
+        }
     }
 
     /**
@@ -995,37 +1072,30 @@ public class DefaultPluginManager implements PluginManager {
     }
 
     /**
-     * Validates the physical archive before any URL registration and captures its replacement identity.
+     * Validates the physical archive and captures its replacement identity.
      *
-     * @param container trusted or approved plugin whose archive must be readable
-     * @return real path, declarations and content fingerprint of the archive
-     * @throws IllegalStateException if the container has no physical path
-     * @throws UncheckedIOException if the path is not a readable JAR
-     */
-    private static AttachedArchive inspectArchive(PluginData container) {
-        return inspectArchive(container, false).identity();
-    }
-
-    /**
-     * Reuses physical JAR validation for a direct-load class scan while preserving the subsequent digest pass.
-     *
-     * @param container trusted or approved plugin whose archive must be readable
-     * @param collectEntries whether class entries are needed for attachment diagnostics
+     * @param container      trusted or approved plugin whose archive must be readable
+     * @param parsed         pre-parsed archive data, or {@code null} for direct loads
+     * @param collectEntries whether class entries must be collected from the archive on a direct load
      * @return validated identity and any requested class resources
      * @throws IllegalStateException if the container has no physical path
      * @throws UncheckedIOException if the path is not a readable JAR
      */
-    private static ArchiveInspection inspectArchive(PluginData container, boolean collectEntries) {
+    private static ArchiveInspection inspectArchive(PluginData container, ParsedPlugin parsed, boolean collectEntries) {
         Path path = container.getPluginPath().orElseThrow(() -> new IllegalStateException(
                 "Cannot load user plugin '" + container.id() + "' without a physical JAR file"));
         try {
-            if (!Files.isRegularFile(path) || !Files.isReadable(path)) {
-                throw new IOException("Not a readable regular JAR file: " + path);
-            }
+            requireReadableFile(path);
             List<String> classEntries;
-            try (JarFile jar = new JarFile(path.toFile(), false)) {
-                jar.size();
-                classEntries = collectEntries ? PluginManifestParser.collectClassEntries(jar) : List.of();
+            if (parsed != null) {
+                classEntries = parsed.classEntries();
+            } else {
+                try (JarFile jar = new JarFile(path.toFile(), false)) {
+                    jar.size();
+                    classEntries = collectEntries
+                            ? PluginManifestParser.collectClassEntries(jar)
+                            : List.of();
+                }
             }
             AttachedArchive identity = new AttachedArchive(path.toRealPath(), container.metadata(), sha256(path));
             return new ArchiveInspection(identity, classEntries);
@@ -1033,6 +1103,30 @@ public class DefaultPluginManager implements PluginManager {
             throw new UncheckedIOException(
                     "Cannot read plugin [" + container.id() + "] archive [" + path + "]", exception);
         }
+    }
+
+    /**
+     * Checks that an archive path points to a readable regular file.
+     *
+     * @param path archive path to validate
+     * @throws IOException if the path is not a readable regular file
+     */
+    private static void requireReadableFile(Path path) throws IOException {
+        if (!Files.isRegularFile(path) || !Files.isReadable(path)) {
+            throw new IOException("Not a readable regular JAR file: " + path);
+        }
+    }
+
+    /**
+     * Validates an archive as a readable regular file and computes its content fingerprint.
+     *
+     * @param file archive path
+     * @return lowercase hexadecimal SHA-256
+     * @throws IOException if the path is not a readable regular file or cannot be read
+     */
+    private static String hashArchive(Path file) throws IOException {
+        requireReadableFile(file);
+        return sha256(file);
     }
 
     /**
@@ -1045,7 +1139,7 @@ public class DefaultPluginManager implements PluginManager {
     private void verifyAttachedArchive(PluginData container) {
         AttachedArchive previous = attachedArchives.get(container.id());
         if (previous != null) {
-            requireSameArchive(container.id(), previous, inspectArchive(container));
+            requireSameArchive(container.id(), previous, inspectArchive(container, null, false).identity());
         }
     }
 
@@ -1228,6 +1322,10 @@ public class DefaultPluginManager implements PluginManager {
         if (mixinsRegisteredPlugins.contains(id)) {
             return;
         }
+        if (failedMixinPlugins.contains(id)) {
+            throw new UnsafeMixinStateException(
+                    "Mixin registration may have left partial state for plugin " + id + "; restart required");
+        }
 
         List<String> mixins = activeMixins(meta);
         if (mixins.isEmpty()) {
@@ -1241,6 +1339,7 @@ public class DefaultPluginManager implements PluginManager {
             }
         } catch (Throwable failure) {
             FatalErrors.rethrowIfFatal(failure);
+            failedMixinPlugins.add(id);
             throw new UnsafeMixinStateException("Mixin registration may have left partial state for plugin " + id,
                     failure);
         }
@@ -1256,6 +1355,7 @@ public class DefaultPluginManager implements PluginManager {
      * handler constructed for this plugin is shut down in reverse creation order before the failure is rethrown.
      *
      * @param container plugin metadata and file container
+     * @return {@code true} if the plugin was started, {@code false} if it was already loaded or closed during startup
      * @throws IllegalStateException  if the plugin was not prepared or cannot be started
      * @throws ReflectiveOperationException if an entrypoint cannot be loaded or instantiated
      */
@@ -1397,11 +1497,18 @@ public class DefaultPluginManager implements PluginManager {
      * @throws IllegalStateException if a dependency is missing, self-referential, or version-incompatible
      */
     private void validateRuntimeDependencies(Metadata metadata, boolean requireLoaded) {
-        List<String> unavailable = unavailableDependencies(metadata, plugins.keySet());
-        if (requireLoaded && !unavailable.isEmpty()) {
-            throw new IllegalStateException("Required dependencies are not loaded: " + String.join(", ", unavailable));
+        Map<String, String> dependencies = metadata.dependencies();
+        if (dependencies.isEmpty()) {
+            return;
         }
-        for (Map.Entry<String, String> dependency : metadata.dependencies().entrySet()) {
+        if (requireLoaded) {
+            List<String> unavailable = unavailableDependencies(metadata, plugins.keySet());
+            if (!unavailable.isEmpty()) {
+                throw new IllegalStateException(
+                        "Required dependencies are not loaded: " + String.join(", ", unavailable));
+            }
+        }
+        for (Map.Entry<String, String> dependency : dependencies.entrySet()) {
             String id = dependency.getKey();
             if (metadata.id().equals(id)) {
                 throw new IllegalStateException("Plugin [" + id + "] cannot depend on itself");
@@ -1487,6 +1594,7 @@ public class DefaultPluginManager implements PluginManager {
             mixinsRegisteredPlugins.clear();
             iconlessPlugins.clear();
             preparedPlugins.clear();
+            failedMixinPlugins.clear();
             pluginLocks.clear();
             loadedPluginOrder.clear();
             cachedPlugins = Map.of();
@@ -1517,6 +1625,10 @@ public class DefaultPluginManager implements PluginManager {
     }
 
     private static final class UnsafeMixinStateException extends IllegalStateException {
+
+        private UnsafeMixinStateException(String message) {
+            super(message);
+        }
 
         private UnsafeMixinStateException(String message, Throwable cause) {
             super(message, cause);

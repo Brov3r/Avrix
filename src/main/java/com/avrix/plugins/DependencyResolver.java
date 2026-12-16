@@ -227,8 +227,9 @@ public final class DependencyResolver {
      * the registered instance and otherwise accepting an equal copy. Additional equal copies are reported as
      * duplicates.
      * <p>
-     * Missing hard dependencies are propagated without rebuilding the graph for every excluded dependent. Each
-     * failure describes the immediate dependency that is unavailable when that descriptor is excluded.
+     * Missing or version-incompatible hard dependencies are propagated without rebuilding the graph for every
+     * excluded dependent. Each failure describes the immediate dependency that is unavailable when that descriptor
+     * is excluded.
      *
      * @param candidates candidate descriptors, including the core descriptors supplied to this resolver
      * @param failures consumer receiving a failure for each excluded user descriptor
@@ -259,7 +260,7 @@ public final class DependencyResolver {
                 if (!removed) {
                     throw failure;
                 }
-                if (failure.missingDependency) {
+                if (failure.unavailableDependency) {
                     excludeUnavailableDependents(remaining, protectedCoreDescriptors, failures);
                 }
             }
@@ -324,16 +325,19 @@ public final class DependencyResolver {
         if (!satisfies) {
             throw new ResolutionFailure(Set.of(currentId),
                     "Plugin [%s] requires [%s] matching [%s], but found version [%s]"
-                            .formatted(currentId, requiredId, constraint, requiredMeta.version())
+                            .formatted(currentId, requiredId, constraint, requiredMeta.version()),
+                    null,
+                    true
             );
         }
         return requiredMeta;
     }
 
     /**
-     * Excludes a missing-dependency cascade while preserving validation and protected-core precedence.
+     * Excludes a missing- or incompatible-dependency cascade while preserving validation and protected-core
+     * precedence.
      *
-     * @param remaining unique descriptors after a missing-dependency failure has been removed
+     * @param remaining unique descriptors after an unavailable-dependency failure has been removed
      * @param protectedCoreDescriptors selected core instances that must not be excluded
      * @param failures consumer receiving a fresh immediate cause for each excluded descriptor
      */
@@ -365,7 +369,7 @@ public final class DependencyResolver {
                     validateDependency(meta, dependency.getKey(), dependency.getValue(), registry);
                 }
             } catch (ResolutionFailure failure) {
-                if (!failure.missingDependency || protectedCoreDescriptors.get(id) == meta) {
+                if (!failure.unavailableDependency || protectedCoreDescriptors.get(id) == meta) {
                     break;
                 }
                 registry.remove(id);
@@ -377,7 +381,7 @@ public final class DependencyResolver {
                 }
                 continue;
             }
-            // Other validation failures must retain their normal diagnostics before later missing-dependency failures.
+            // Other validation failures must retain their normal diagnostics before later unavailable dependencies.
             if (meta.loadAfter().contains(id) || meta.loadBefore().contains(id)) {
                 break;
             }
@@ -544,7 +548,7 @@ public final class DependencyResolver {
 
     private static final class ResolutionFailure extends IllegalStateException {
         private final Set<String> pluginIds;
-        private final boolean missingDependency;
+        private final boolean unavailableDependency;
 
         private ResolutionFailure(Set<String> pluginIds, String message) {
             this(pluginIds, message, null);
@@ -558,11 +562,11 @@ public final class DependencyResolver {
                 Set<String> pluginIds,
                 String message,
                 Throwable cause,
-                boolean missingDependency
+                boolean unavailableDependency
         ) {
             super(message, cause);
             this.pluginIds = Set.copyOf(pluginIds);
-            this.missingDependency = missingDependency;
+            this.unavailableDependency = unavailableDependency;
         }
     }
 

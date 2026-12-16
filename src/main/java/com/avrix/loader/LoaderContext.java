@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -96,7 +97,10 @@ public final class LoaderContext implements AutoCloseable {
     public void launch(String[] args) {
         Throwable launchFailure = null;
         try {
+            long beforeLaunchStartNanos = System.nanoTime();
             gameProvider.beforeLaunch();
+            long beforeLaunchDurationMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - beforeLaunchStartNanos);
+            LOGGER.debug("Game provider beforeLaunch took {} ms", beforeLaunchDurationMillis);
             gameProvider.launch(args);
         } catch (Throwable throwable) {
             launchFailure = throwable;
@@ -203,14 +207,15 @@ public final class LoaderContext implements AutoCloseable {
 
     /**
      * Removes a loader-owned service registration only when it still points to the provided instance.
+     * A {@code null} instance is ignored so optional registrations such as the loader provider remain supported.
      *
      * @param serviceType service contract type
-     * @param instance    instance owned by this context
+     * @param instance    instance owned by this context, may be {@code null}
      * @param <T>         service type
      */
     private static <T> void unregisterIfSame(Class<T> serviceType, T instance) {
-        ServiceManager.find(serviceType)
-                .filter(service -> service == instance)
-                .ifPresent(service -> ServiceManager.unregister(serviceType));
+        if (instance != null) {
+            ServiceManager.unregister(serviceType, instance);
+        }
     }
 }

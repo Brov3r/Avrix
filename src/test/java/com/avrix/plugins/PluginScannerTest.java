@@ -13,7 +13,9 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -159,5 +161,62 @@ class PluginScannerTest {
         assertThat(result)
                 .extracting(File::getName)
                 .containsExactlyInAnyOrder("local.jar", "mod.jar");
+    }
+
+    @Test
+    @DisplayName("Should preserve local order and trust when an external source duplicates a local archive")
+    void shouldPreserveOrderAndTrustedFlagForExternalDuplicate() throws Exception {
+        Path pluginsDir = tempDir.resolve("plugins");
+        Files.createDirectories(pluginsDir);
+        int localCount = 40;
+        for (int i = 0; i < localCount; i++) {
+            Files.createFile(pluginsDir.resolve(String.format(Locale.ROOT, "plugin-%02d.jar", i)));
+        }
+
+        Path aliasDir = pluginsDir.resolve("alias");
+        Files.createDirectories(aliasDir);
+        Path duplicateLocalJar = aliasDir.resolve("..").resolve("plugin-00.jar");
+        Path externalJar = tempDir.resolve("external.jar");
+        Files.createFile(externalJar);
+
+        PluginSource source = () -> List.of(
+                new PluginArchive(
+                        duplicateLocalJar.toFile(),
+                        "duplicate-id",
+                        "Duplicate",
+                        "custom",
+                        Map.of(),
+                        false
+                ),
+                new PluginArchive(
+                        externalJar.toFile(),
+                        "external-id",
+                        "External",
+                        "custom",
+                        Map.of(),
+                        false
+                )
+        );
+
+        LoaderConfig config = LoaderConfig.defaults().withPluginsDirectory(pluginsDir);
+        List<PluginArchive> archives = new PluginScanner(config, List.of(source)).scanArchives();
+
+        List<String> expectedNames = new ArrayList<>();
+        expectedNames.add("external.jar");
+        for (int i = 0; i < localCount; i++) {
+            expectedNames.add(String.format(Locale.ROOT, "plugin-%02d.jar", i));
+        }
+
+        assertThat(archives)
+                .extracting(archive -> archive.file().getName())
+                .containsExactlyElementsOf(expectedNames);
+
+        PluginArchive duplicate = archives.stream()
+                .filter(archive -> archive.file().getName().equals("plugin-00.jar"))
+                .findFirst()
+                .orElseThrow();
+        assertThat(duplicate.trusted()).isTrue();
+        assertThat(duplicate.sourceId()).isNull();
+        assertThat(duplicate.sourceType()).isEqualTo(PluginArchive.SOURCE_PLUGINS_DIRECTORY);
     }
 }

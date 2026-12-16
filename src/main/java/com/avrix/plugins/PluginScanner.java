@@ -4,6 +4,7 @@ import com.avrix.api.PluginArchive;
 import com.avrix.api.PluginSource;
 import com.avrix.core.LoaderConfig;
 import com.avrix.utils.Constants;
+import com.avrix.utils.FatalErrors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -11,6 +12,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -20,6 +22,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Stream;
 
 /**
@@ -28,6 +34,8 @@ import java.util.stream.Stream;
 public final class PluginScanner {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PluginScanner.class);
+    private static final int PARALLEL_CANONICALIZATION_THRESHOLD = 32;
+    private static final int MAX_CANONICALIZATION_THREADS = 8;
 
     private final LoaderConfig config;
     private final List<PluginSource> pluginSources;
@@ -73,8 +81,13 @@ public final class PluginScanner {
     public List<PluginArchive> scanArchives() {
         Map<String, PluginArchive> discovered = new LinkedHashMap<>();
 
-        for (File plugin : scanPluginsDirectory()) {
-            addDiscovered(discovered, PluginArchive.trusted(plugin));
+        List<File> localPlugins = scanPluginsDirectory();
+        if (localPlugins.size() >= PARALLEL_CANONICALIZATION_THRESHOLD) {
+            addLocalPluginsParallel(discovered, localPlugins);
+        } else {
+            for (File plugin : localPlugins) {
+                addDiscovered(discovered, PluginArchive.trusted(plugin));
+            }
         }
 
         for (PluginSource source : pluginSources) {
@@ -96,10 +109,10 @@ public final class PluginScanner {
 
         try (Stream<Path> stream = Files.list(pluginsDir)) {
             return stream
-                    .filter(Files::isRegularFile)
                     .filter(path -> path.getFileName().toString()
                             .toLowerCase(Locale.ROOT)
                             .endsWith(config.pluginExtension()))
+                    .filter(Files::isRegularFile)
                     .sorted(Comparator.comparing(
                             path -> path.getFileName().toString().toLowerCase(Locale.ROOT)
                     ))
@@ -111,14 +124,57 @@ public final class PluginScanner {
         }
     }
 
-    private static void addDiscovered(Map<String, PluginArchive> discovered, PluginArchive plugin) {
-        String key;
-        try {
-            key = plugin.file().getCanonicalPath();
-        } catch (IOException e) {
-            key = plugin.file().getAbsolutePath();
+    private static void addLocalPluginsParallel(
+            Map<String, PluginArchive> discovered,
+            List<File> pluginFiles
+    ) {
+        int threadCount = Math.min(
+                MAX_CANONICALIZATION_THREADS,
+                Math.max(2, Runtime.getRuntime().availableProcessors())
+        );
+        try (ExecutorService executor = Executors.newFixedThreadPool(threadCount)) {
+            List<Future<String>> futures = new ArrayList<>(pluginFiles.size());
+            for (File pluginFile : pluginFiles) {
+                futures.add(executor.submit(() -> canonicalKey(pluginFile)));
+            }
+            for (int i = 0; i < futures.size(); i++) {
+                discovered.putIfAbsent(
+                        awaitCanonicalKey(futures.get(i)),
+                        PluginArchive.trusted(pluginFiles.get(i))
+                );
+            }
         }
-        discovered.putIfAbsent(key, plugin);
+    }
+
+    private static String awaitCanonicalKey(Future<String> future) {
+        try {
+            return future.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while canonicalizing plugin archive paths", e);
+        } catch (ExecutionException e) {
+            Throwable cause = (e.getCause() != null) ? e.getCause() : e;
+            FatalErrors.rethrowIfFatal(cause);
+            if (cause instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException("Failed to canonicalize plugin archive path", cause);
+        }
+    }
+
+    private static void addDiscovered(Map<String, PluginArchive> discovered, PluginArchive plugin) {
+        discovered.putIfAbsent(canonicalKey(plugin.file()), plugin);
+    }
+
+    private static String canonicalKey(File file) {
+        try {
+            return file.getCanonicalPath();
+        } catch (IOException e) {
+            return file.getAbsolutePath();
+        }
     }
 
     /**

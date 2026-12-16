@@ -134,16 +134,16 @@ public final class LoaderFactory {
             closeQuietly(gameProvider);
 
             if (pluginManagerRegistered) {
-                ServiceManager.unregister(PluginManager.class);
+                ServiceManager.unregister(PluginManager.class, pluginManager);
             }
             if (gameProviderRegistered) {
-                ServiceManager.unregister(GameProvider.class);
+                ServiceManager.unregister(GameProvider.class, gameProvider);
             }
             if (loaderProviderRegistered) {
-                ServiceManager.unregister(LoaderProvider.class);
+                ServiceManager.unregister(LoaderProvider.class, loaderProvider);
             }
             if (knotRegistered) {
-                ServiceManager.unregister(KnotClassLoader.class);
+                ServiceManager.unregister(KnotClassLoader.class, classLoader);
             }
 
             try {

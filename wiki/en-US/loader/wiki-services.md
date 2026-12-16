@@ -109,6 +109,9 @@ String greeting = ServiceManager.get(GreetingService.class).greet("Alex");
 | `contains(Type.class)` | Whether registered now; does not guarantee a later `get` |
 | `unregister(Type.class)` | Removes the binding; `true` if it existed |
 
+Use `ServiceManager.unregister(Type.class, instance)` to remove the binding only when the registered object is
+the same reference (`==`) as `instance`, so a plugin removes only its own instance.
+
 For optional integration, use `find`, not `contains` + `get`:
 
 ```java
@@ -192,3 +195,9 @@ against versions actually running, not replacement JARs on disk. A later batch c
 or transform target classes already loaded. Avoid replacing archives while the JVM is running.
 
 Direct `loadPlugin(...)` bypasses discovery-time approval: pass only trusted containers.
+A reentrant `loadPlugin(...)` call for the same ID during startup records `SKIPPED`; the outer attempt completes
+with its own result. If mixin registration fails partway through, some mixins may already be registered and a
+restart is required before retrying. A preflight validation error before registration allows a retry. If a scan finds
+another version of an already directly loaded ID, the active version stays loaded: `getLoadResults()` contains a
+separate `SKIPPED` entry with both versions and a final `LOADED` entry for the active version, and dependencies are
+checked against the active version.

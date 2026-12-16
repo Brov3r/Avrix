@@ -17,6 +17,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -197,7 +198,7 @@ public final class PluginManifestParser {
             }
 
             try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(jar.getInputStream(entry), StandardCharsets.UTF_8)
+                    new InputStreamReader(jar.getInputStream(entry), StandardCharsets.UTF_8.newDecoder())
             )) {
                 YamlConfigurationLoader loader = YamlConfigurationLoader.builder().build();
                 Metadata metadata = parseNode(loadManifest(loader, reader), source);
@@ -218,6 +219,9 @@ public final class PluginManifestParser {
                     e.getMessage(),
                     e
             );
+            if (e instanceof CharacterCodingException) {
+                throw withCause(source + ": " + parseFailureMessage(e), e);
+            }
             throw e;
         } catch (RuntimeException e) {
             throw withCause(source + ": " + parseFailureMessage(e), e);

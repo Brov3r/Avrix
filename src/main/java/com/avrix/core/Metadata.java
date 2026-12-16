@@ -100,8 +100,8 @@ public record Metadata(
      * @param conflicts    list of plugin IDs declared incompatible with this plugin
      * @throws NullPointerException     if {@code id}, {@code name}, {@code version}, or a dependency key or value
      *                                  is null
-     * @throws IllegalArgumentException if the schema, display name, version, class names, plugin identifiers, or
-     *                                  dependency constraints are invalid
+     * @throws IllegalArgumentException if the schema, display name, version, class names, plugin identifiers,
+     *                                  dependency constraints, or dependency identifiers are invalid
      */
     public Metadata(
             int schema,
@@ -171,9 +171,9 @@ public record Metadata(
      * @param serverMixins server-only mixin class names, requiring schema 2 when non-empty
      * @throws NullPointerException     if {@code id}, {@code name}, {@code version}, or a dependency key or value
      *                                  is null
-     * @throws IllegalArgumentException if the schema, display name, version, class names, plugin identifiers, or
-     *                                  dependency constraints are invalid, or if side-specific declarations are used
-     *                                  with schema {@code 1}
+     * @throws IllegalArgumentException if the schema, display name, version, class names, plugin identifiers,
+     *                                  dependency constraints, or dependency identifiers are invalid, or if
+     *                                  side-specific declarations are used with schema {@code 1}
      */
     public Metadata {
         // Field normalization must follow the semantics of a supported schema.
@@ -419,7 +419,8 @@ public record Metadata(
      * @param values source dependency map, may be {@code null}
      * @return immutable normalized dependency map
      * @throws NullPointerException     if a dependency identifier or constraint is {@code null}
-     * @throws IllegalArgumentException if a dependency identifier or constraint is blank or invalid
+     * @throws IllegalArgumentException if a dependency identifier or constraint is blank or invalid, or if
+     *                                  normalized dependency identifiers collide
      */
     private static Map<String, String> normalizeDependencies(Map<String, String> values) {
         if (values == null || values.isEmpty()) {
@@ -445,7 +446,11 @@ public record Metadata(
                         "Dependency [" + dependencyId + "] has invalid version constraint [" + constraint + "]"
                 );
             }
-            normalized.put(dependencyId, constraint);
+            if (normalized.putIfAbsent(dependencyId, constraint) != null) {
+                throw new IllegalArgumentException(
+                        "Duplicate dependency identifier [" + dependencyId + "]"
+                );
+            }
         }
         return Map.copyOf(normalized);
     }
@@ -933,7 +938,8 @@ public record Metadata(
          * @throws NullPointerException     if {@code id}, {@code name}, {@code version}, or a dependency key or value
          *                                  is null
          * @throws IllegalArgumentException if domain constraints or mandatory fields are violated, or if side-specific
-         *                                  declarations are used with schema {@code 1}
+         *                                  declarations are used with schema {@code 1}, or if normalized dependency
+         *                                  identifiers collide
          */
         public Metadata build() {
             return new Metadata(

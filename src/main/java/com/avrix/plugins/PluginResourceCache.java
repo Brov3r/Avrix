@@ -15,22 +15,35 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 /**
  * Caches plugin archive entry names and small resource payloads.
  *
- * <p>The cache is keyed by archive path and invalidated when the archive size or modification time changes.
- * Large resources are read directly and are not retained.
+ * <p>The cache is keyed by normalized archive path and invalidated when the archive size or modification time
+ * changes or when {@link #invalidate(Path)} is called. Archive indexes and payloads are bounded LRU caches;
+ * large resources are read directly and are not retained.
  */
 public final class PluginResourceCache {
 
     private static final long MAX_CACHED_RESOURCE_BYTES = 512L * 1024L;
     private static final int MAX_CACHED_RESOURCES = 128;
-    private static final ConcurrentMap<Path, ArchiveIndex> INDEX_CACHE = new ConcurrentHashMap<>();
+    private static final int MAX_CACHED_ARCHIVES = 128;
+    private static final Map<Path, ArchiveIndex> INDEX_CACHE = new LinkedHashMap<>(64, 0.75f, true) {
+        /**
+         * Keeps the archive index within its established archive-count bound.
+         *
+         * @param eldest least recently used archive index considered for eviction
+         * @return {@code true} when retaining the index would exceed the archive limit
+         */
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Path, ArchiveIndex> eldest) {
+            return size() > MAX_CACHED_ARCHIVES;
+        }
+    };
+    // Guarded by RESOURCE_CACHE's monitor so version checks and cache updates are atomic without covering I/O.
+    private static long invalidationVersion;
     private static final Map<ResourceKey, byte[]> RESOURCE_CACHE = Collections.synchronizedMap(
             new LinkedHashMap<>(64, 0.75f, true) {
                 /**
@@ -79,6 +92,23 @@ public final class PluginResourceCache {
     }
 
     /**
+     * Drops cached archive index and payloads for one archive.
+     *
+     * <p>Subsequent reads reload the archive even when its size and modification time did not change.
+     * In-flight reads started before invalidation cannot publish their results into the cache.
+     *
+     * @param jarPath archive path to invalidate
+     */
+    static void invalidate(Path jarPath) {
+        Path archiveKey = normalize(jarPath);
+        synchronized (RESOURCE_CACHE) {
+            invalidationVersion++;
+            INDEX_CACHE.remove(archiveKey);
+            RESOURCE_CACHE.keySet().removeIf(key -> key.jarPath().equals(archiveKey));
+        }
+    }
+
+    /**
      * Reads a resource, using the bounded payload cache for small files.
      *
      * @param jarPath   archive path
@@ -97,8 +127,15 @@ public final class PluginResourceCache {
             return Optional.empty();
         }
 
-        ResourceKey cacheKey = new ResourceKey(jarPath, entryName, modified, size);
-        byte[] cached = RESOURCE_CACHE.get(cacheKey);
+        Path archiveKey = normalize(jarPath);
+        long version;
+        ResourceKey cacheKey;
+        byte[] cached;
+        synchronized (RESOURCE_CACHE) {
+            version = invalidationVersion;
+            cacheKey = new ResourceKey(archiveKey, entryName, modified, size);
+            cached = RESOURCE_CACHE.get(cacheKey);
+        }
         if (cached != null) {
             return Optional.of(cached.clone());
         }
@@ -112,7 +149,12 @@ public final class PluginResourceCache {
             try (InputStream input = jar.getInputStream(entry)) {
                 byte[] bytes = input.readAllBytes();
                 if (bytes.length <= MAX_CACHED_RESOURCE_BYTES) {
-                    RESOURCE_CACHE.put(cacheKey, bytes.clone());
+                    byte[] copy = bytes.clone();
+                    synchronized (RESOURCE_CACHE) {
+                        if (invalidationVersion == version) {
+                            RESOURCE_CACHE.put(cacheKey, copy);
+                        }
+                    }
                 }
                 return Optional.of(bytes);
             }
@@ -125,9 +167,14 @@ public final class PluginResourceCache {
         BasicFileAttributes attributes = Files.readAttributes(jarPath, BasicFileAttributes.class);
         long size = attributes.size();
         FileTime modified = attributes.lastModifiedTime();
-        ArchiveIndex cached = INDEX_CACHE.get(jarPath);
-        if (cached != null && cached.size() == size && cached.modified().equals(modified)) {
-            return cached;
+        Path archiveKey = normalize(jarPath);
+        long version;
+        synchronized (RESOURCE_CACHE) {
+            version = invalidationVersion;
+            ArchiveIndex cached = INDEX_CACHE.get(archiveKey);
+            if (cached != null && cached.size() == size && cached.modified().equals(modified)) {
+                return cached;
+            }
         }
 
         List<String> entries = new ArrayList<>();
@@ -142,8 +189,22 @@ public final class PluginResourceCache {
         }
 
         ArchiveIndex index = new ArchiveIndex(size, modified, List.copyOf(entries), Set.copyOf(entries));
-        INDEX_CACHE.put(jarPath, index);
+        synchronized (RESOURCE_CACHE) {
+            if (invalidationVersion == version) {
+                INDEX_CACHE.put(archiveKey, index);
+            }
+        }
         return index;
+    }
+
+    /**
+     * Returns the normalized cache key for an archive path.
+     *
+     * @param jarPath archive path in any equivalent form
+     * @return absolute normalized path used as a cache key
+     */
+    private static Path normalize(Path jarPath) {
+        return jarPath.toAbsolutePath().normalize();
     }
 
     /**

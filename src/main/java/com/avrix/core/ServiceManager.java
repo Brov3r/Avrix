@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Thread-safe central service registry for the Avrix loader runtime.
@@ -68,6 +69,33 @@ public final class ServiceManager {
     public static <T> boolean unregister(Class<T> serviceType) {
         Objects.requireNonNull(serviceType, "serviceType cannot be null");
         return SERVICES.remove(serviceType) != null;
+    }
+
+    /**
+     * Unregisters the service bound to the given type only when the bound instance is exactly the supplied instance.
+     * <p>
+     * The comparison uses reference identity rather than {@link Object#equals(Object)}, so an equal but distinct
+     * instance remains registered. The check and removal are atomic.
+     *
+     * @param <T>         the service type
+     * @param serviceType the class or interface to unregister, cannot be null
+     * @param instance    the exact instance expected to be registered, cannot be null
+     * @return {@code true} if the supplied instance was bound and removed; {@code false} otherwise
+     * @throws NullPointerException if {@code serviceType} or {@code instance} is null
+     */
+    public static <T> boolean unregister(Class<T> serviceType, T instance) {
+        Objects.requireNonNull(serviceType, "serviceType cannot be null");
+        Objects.requireNonNull(instance, "instance cannot be null");
+
+        AtomicBoolean removed = new AtomicBoolean();
+        SERVICES.computeIfPresent(serviceType, (type, current) -> {
+            if (current == instance) {
+                removed.set(true);
+                return null;
+            }
+            return current;
+        });
+        return removed.get();
     }
 
     /**
