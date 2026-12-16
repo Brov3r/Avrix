@@ -36,18 +36,22 @@ public final class MixinIntrospector {
      * @throws IllegalArgumentException if the bytes are not a valid class file
      */
     public static Result scan(byte[] classBytes) {
-        Objects.requireNonNull(classBytes, "Class bytes cannot be null");
+        return scan(classReader(classBytes), null);
+    }
 
-        List<String> targets = new ArrayList<>();
-        boolean[] annotated = {false};
-        ClassReader reader;
+    static ClassReader classReader(byte[] classBytes) {
+        Objects.requireNonNull(classBytes, "Class bytes cannot be null");
         try {
-            reader = new ClassReader(classBytes);
+            return new ClassReader(classBytes);
         } catch (RuntimeException e) {
             throw new IllegalArgumentException("Class file could not be parsed", e);
         }
+    }
 
-        reader.accept(new ClassVisitor(Opcodes.ASM9) {
+    private static Result scan(ClassReader reader, ClassVisitor visitor) {
+        List<String> targets = new ArrayList<>();
+        boolean[] annotated = {false};
+        reader.accept(new ClassVisitor(Opcodes.ASM9, visitor) {
             /**
              * Visits a class annotation and collects mixin targets.
              *
@@ -112,7 +116,13 @@ public final class MixinIntrospector {
      */
     public static List<String> requireTargets(String mixinClass, byte[] classBytes) {
         Objects.requireNonNull(mixinClass, "Mixin class name cannot be null");
-        Result result = scan(classBytes);
+        return requireTargets(mixinClass, classReader(classBytes), null);
+    }
+
+    static List<String> requireTargets(String mixinClass, ClassReader reader, ClassVisitor visitor) {
+        Objects.requireNonNull(mixinClass, "Mixin class name cannot be null");
+        Objects.requireNonNull(reader, "Class reader cannot be null");
+        Result result = scan(reader, visitor);
         if (!result.mixin()) {
             throw new IllegalArgumentException("Class [" + mixinClass + "] is not annotated with @Mixin");
         }

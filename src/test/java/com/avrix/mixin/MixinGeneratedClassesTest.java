@@ -138,6 +138,80 @@ class MixinGeneratedClassesTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void shouldPreserveNestAccessForAnonymousClassesInNestedTargets(boolean outerFirst) throws Exception {
+        String root = "loading.generated.nested" + (outerFirst ? "outerfirst" : "innerfirst");
+        Path classes = compile(root, Map.of(
+                ".target.Outer", """
+                        package $ROOT.target;
+                        /** Outer class containing the target class. */
+                        public class Outer {
+                            /** Target nested class with a replaceable value. */
+                            public static class Inner {
+                                /**
+                                 * Returns the original value.
+                                 * @return original value
+                                 */
+                                public static String value() { return "original"; }
+                            }
+                        }
+                        """,
+                ".mixins.Patch", """
+                        package $ROOT.mixins;
+                        import java.util.function.Supplier;
+                        import org.spongepowered.asm.mixin.Mixin;
+                        import org.spongepowered.asm.mixin.injection.At;
+                        import org.spongepowered.asm.mixin.injection.Inject;
+                        import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+                        /** Supplies Target.Inner.value through a private helper called by an anonymous class. */
+                        @Mixin(targets = "$ROOT.target.Outer$Inner")
+                        public class Patch {
+                            /**
+                             * Replaces the target value.
+                             * @param ci callback
+                             */
+                            @Inject(method = "value", at = @At("HEAD"), cancellable = true)
+                            private static void value(CallbackInfoReturnable<String> ci) {
+                                ci.setReturnValue(new Supplier<String>() {
+                                    /**
+                                     * Supplies the replacement value.
+                                     * @return replacement value
+                                     */
+                                    public String get() { return helper(); }
+                                }.get());
+                            }
+                            /**
+                             * Private helper moved into the target by Mixin.
+                             * @return replacement value
+                             */
+                            private static String helper() { return "patched"; }
+                        }
+                        """));
+        try (KnotClassLoader loader = loader(classes)) {
+            MixinTransformer mixins = new MixinTransformer(loader, true);
+            RecordingTransformer recorder = new RecordingTransformer(mixins);
+            loader.setClassTransformer(recorder);
+            mixins.addMixin(root + ".mixins.Patch");
+            assertThat(loader.isClassLoaded(root + ".target.Outer")).isFalse();
+            assertThat(loader.isClassLoaded(root + ".target.Outer$Inner")).isFalse();
+            if (outerFirst) {
+                Class.forName(root + ".target.Outer", false, loader);
+                assertThat(loader.isClassLoaded(root + ".target.Outer")).isTrue();
+            }
+            Class<?> inner = loader.loadClass(root + ".target.Outer$Inner");
+            Class<?> outer = loader.loadClass(root + ".target.Outer");
+
+            assertThat(inner.getMethod("value").invoke(null)).isEqualTo("patched");
+            assertThat(inner.getDeclaredMethod("helper")).isNotNull();
+            assertGeneratedClasses(loader, recorder.generated, root + ".target.Outer$Inner$");
+            Class<?> generated = loader.loadClass(recorder.generated.iterator().next());
+            assertThat(generated.getNestHost()).isSameAs(outer);
+            assertThat(generated.getNestMembers()).contains(outer, inner, generated);
+            assertThat(outer.getNestMembers()).contains(generated);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void shouldPostprocessStaticAccessorAndInvokerInEitherLoadOrder(boolean accessorFirst) throws Exception {
         String root = "loading.generated." + (accessorFirst ? "accessorfirst" : "targetfirst");
         Path classes = compile(root, Map.of(

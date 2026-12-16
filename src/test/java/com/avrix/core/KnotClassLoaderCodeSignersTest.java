@@ -1,5 +1,6 @@
 package com.avrix.core;
 
+import com.avrix.mixin.CompositeClassProvider;
 import test.support.AvrixTestFixtures;
 import test.support.ProbeClass;
 import org.junit.jupiter.api.Assumptions;
@@ -13,16 +14,21 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.CodeSigner;
 import java.security.CodeSource;
 import java.security.cert.Certificate;
+import java.util.Arrays;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.jar.JarOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Verifies that loaded classes retain exactly the signers verified by the JDK.
@@ -101,6 +107,37 @@ class KnotClassLoaderCodeSignersTest {
         }
         assertThat(standardSigners).as("standard URLClassLoader code signers").isNotEmpty();
         assertThat(knotSigners).containsExactly(standardSigners);
+
+        byte[] originalBytes = AvrixTestFixtures.classBytes(ProbeClass.class);
+        replaceEntryBytes(jar, PROBE_RESOURCE, Arrays.copyOf(originalBytes, originalBytes.length + 1));
+
+        try (KnotClassLoader loader = new KnotClassLoader(
+                new URL[]{jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
+            CompositeClassProvider provider = new CompositeClassProvider(loader);
+            assertThatThrownBy(() -> provider.getClass(ProbeClass.class.getName()))
+                    .isInstanceOf(SecurityException.class);
+        }
+    }
+
+    private static void replaceEntryBytes(Path jar, String entryName, byte[] replacement) throws IOException {
+        Path rewritten = jar.resolveSibling(jar.getFileName() + ".rewritten");
+        try (JarFile source = new JarFile(jar.toFile());
+                JarOutputStream output = new JarOutputStream(Files.newOutputStream(rewritten))) {
+            Enumeration<JarEntry> entries = source.entries();
+            while (entries.hasMoreElements()) {
+                JarEntry entry = entries.nextElement();
+                output.putNextEntry(new JarEntry(entry.getName()));
+                if (!entry.isDirectory()) {
+                    byte[] bytes;
+                    try (InputStream stream = source.getInputStream(entry)) {
+                        bytes = stream.readAllBytes();
+                    }
+                    output.write(entryName.equals(entry.getName()) ? replacement : bytes);
+                }
+                output.closeEntry();
+            }
+        }
+        Files.move(rewritten, jar, StandardCopyOption.REPLACE_EXISTING);
     }
 
     private static Path findJdkTool(String name) {

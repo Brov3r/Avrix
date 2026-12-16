@@ -240,7 +240,7 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
             if (!readBytes) {
                 return new ResolvedResource(source, null);
             }
-            byte[] bytes = readResourceBytes(source);
+            byte[] bytes = readResourceBytes(classLoader, source, !initiated && step == 1);
             if (bytes != null) {
                 return new ResolvedResource(source, bytes);
             }
@@ -296,21 +296,30 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
     }
 
     /**
-     * Reads bytecode from a resource URL without creating persistent file locks.
+     * Reads bytecode from a selected resource URL.
      *
-     * @param resource resource URL, may be {@code null}
+     * <p>Local resources resolved before class definition use the flat loader's archive cache. Resources from other
+     * class loaders and resources bound to already initiated classes are read directly from their URL without
+     * creating persistent file locks.
+     *
+     * @param classLoader loader used for the lookup
+     * @param resource    resource URL, may be {@code null}
+     * @param local       whether the resource belongs to the flat loader's local classpath
      * @return raw byte array, or {@code null} if the resource is absent or unreadable
      */
-    private byte[] readResourceBytes(URL resource) {
+    private byte[] readResourceBytes(KnotClassLoader classLoader, URL resource, boolean local) {
         if (resource == null) {
             return null;
         }
 
         try {
+            if (local) {
+                return classLoader.readClassBytes(resource);
+            }
             URLConnection connection = resource.openConnection();
             connection.setUseCaches(false);
-            try (InputStream is = connection.getInputStream()) {
-                return is.readAllBytes();
+            try (InputStream inputStream = connection.getInputStream()) {
+                return inputStream.readAllBytes();
             }
         } catch (IOException e) {
             LOGGER.trace("Unable to read class resource [{}]", resource, e);

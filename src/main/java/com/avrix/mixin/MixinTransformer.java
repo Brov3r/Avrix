@@ -6,6 +6,7 @@ import com.avrix.core.MixinRegistrar;
 import com.avrix.utils.FatalErrors;
 import com.llamalad7.mixinextras.MixinExtrasBootstrap;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.launch.MixinBootstrap;
@@ -25,8 +26,10 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.SequencedSet;
 import java.util.Set;
@@ -56,7 +59,9 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
     private final Set<String> registeredMixins = ConcurrentHashMap.newKeySet();
     private final Set<String> registeredMixinPackages = ConcurrentHashMap.newKeySet();
     private final Set<String> targetClasses = ConcurrentHashMap.newKeySet();
+    private final Set<String> nestHostTargets = ConcurrentHashMap.newKeySet();
     private final Set<String> accessorMixins = ConcurrentHashMap.newKeySet();
+    private final Map<String, MixinDeclaration> validatedDeclarations = new HashMap<>();
 
     /**
      * Creates a lenient mixin transformer for the provided {@link KnotClassLoader}.
@@ -127,7 +132,9 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
     @Override
     public byte[] transform(String className, byte[] originalBytes) {
         if (className == null || originalBytes == null
-                || (!targetClasses.contains(className) && !accessorMixins.contains(className))) {
+                || (!targetClasses.contains(className)
+                        && !nestHostTargets.contains(className)
+                        && !accessorMixins.contains(className))) {
             return null;
         }
 
@@ -229,9 +236,14 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
             return;
         }
 
-        MixinDeclaration declaration = inspectDeclaration(mixinClass, normalizeOwnerId(ownerId));
+        String normalizedOwnerId = normalizeOwnerId(ownerId);
+        MixinDeclaration validated = validatedDeclarations.remove(mixinClass);
+        byte[] classBytes = inspectMixin(mixinClass);
+        MixinDeclaration declaration = validated != null && validated.classBytes() == classBytes
+                ? validated
+                : inspectDeclaration(mixinClass, classBytes);
         validatePackageCompatibility(List.of(declaration));
-        registerDeclaration(declaration);
+        registerDeclaration(declaration, normalizedOwnerId);
     }
 
     /**
@@ -253,7 +265,12 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
      */
     @Override
     public synchronized void validateMixins(Collection<String> mixinClasses) {
-        validatePackageCompatibility(parseDeclarations(mixinClasses));
+        validatedDeclarations.clear();
+        List<MixinDeclaration> declarations = parseDeclarations(mixinClasses);
+        validatePackageCompatibility(declarations);
+        for (MixinDeclaration declaration : declarations) {
+            validatedDeclarations.put(declaration.mixinClass(), declaration);
+        }
     }
 
     /**
@@ -269,10 +286,11 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
      * @throws IllegalArgumentException if any declaration fails preflight validation
      */
     public synchronized void addMixins(Collection<String> mixins) {
+        validatedDeclarations.clear();
         List<MixinDeclaration> declarations = parseDeclarations(mixins);
         validatePackageCompatibility(declarations);
         for (MixinDeclaration declaration : declarations) {
-            registerDeclaration(declaration);
+            registerDeclaration(declaration, null);
         }
     }
 
@@ -317,12 +335,30 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
     }
 
     private MixinDeclaration inspectDeclaration(String mixinClass) {
-        return inspectDeclaration(mixinClass, null);
+        return inspectDeclaration(mixinClass, inspectMixin(mixinClass));
     }
 
-    private MixinDeclaration inspectDeclaration(String mixinClass, String ownerId) {
-        byte[] classBytes = inspectMixin(mixinClass);
-        List<String> targets = MixinIntrospector.requireTargets(mixinClass, classBytes);
+    private MixinDeclaration inspectDeclaration(String mixinClass, byte[] classBytes) {
+        ClassReader reader = MixinIntrospector.classReader(classBytes);
+        String innerPrefix = mixinClass.replace('.', '/') + "$";
+        boolean[] hasOwnInnerClasses = {false};
+        ClassVisitor innerClassVisitor = new ClassVisitor(Opcodes.ASM9) {
+            /**
+             * Records whether the visited inner class belongs to the mixin itself.
+             *
+             * @param name binary name of the inner class
+             * @param outerName binary name of the declaring class, or {@code null}
+             * @param innerName source-level simple name, or {@code null}
+             * @param access access flags of the inner class
+             */
+            @Override
+            public void visitInnerClass(String name, String outerName, String innerName, int access) {
+                if (name.startsWith(innerPrefix)) {
+                    hasOwnInnerClasses[0] = true;
+                }
+            }
+        };
+        List<String> targets = MixinIntrospector.requireTargets(mixinClass, reader, innerClassVisitor);
 
         int separator = mixinClass.lastIndexOf('.');
         if (separator <= 0 || separator == mixinClass.length() - 1) {
@@ -334,20 +370,56 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
         String packageName = mixinClass.substring(0, separator);
         String simpleName = mixinClass.substring(separator + 1);
         return new MixinDeclaration(
-                mixinClass, packageName, simpleName, List.copyOf(targets), ownerId, isAccessorInterface(classBytes));
+                mixinClass, packageName, simpleName, List.copyOf(targets), isAccessorInterface(reader),
+                hasOwnInnerClasses[0], classBytes);
     }
 
-    private static boolean isAccessorInterface(byte[] classBytes) {
-        ClassNode node = new ClassNode();
-        new ClassReader(classBytes).accept(
-                node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        if ((node.access & Opcodes.ACC_INTERFACE) == 0) {
+    private static boolean isAccessorInterface(ClassReader reader) {
+        if ((reader.getAccess() & Opcodes.ACC_INTERFACE) == 0) {
             return false;
         }
+        ClassNode node = new ClassNode();
+        reader.accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         return node.methods.stream()
                 .filter(method -> !method.name.startsWith("<") && (method.access & Opcodes.ACC_SYNTHETIC) == 0)
                 .allMatch(method -> Annotations.getVisible(method, Accessor.class) != null
                         || Annotations.getVisible(method, Invoker.class) != null);
+    }
+
+    private Set<String> findTargetNestHosts(MixinDeclaration declaration) {
+        if (!declaration.hasOwnInnerClasses()) {
+            return Set.of();
+        }
+
+        Set<String> hosts = new HashSet<>();
+        for (String target : declaration.targets()) {
+            try {
+                String nestHost = readNestHost(classProvider.getClass(target));
+                if (nestHost != null) {
+                    hosts.add(nestHost);
+                }
+            } catch (ClassNotFoundException e) {
+                LOGGER.debug("Skipping missing target [{}] while resolving nest hosts for mixin [{}]",
+                        target, declaration.mixinClass());
+            }
+        }
+        return hosts;
+    }
+
+    private static String readNestHost(byte[] classBytes) {
+        String[] nestHost = {null};
+        new ClassReader(classBytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            /**
+             * Captures the binary name of the class's nest host.
+             *
+             * @param nestHostInternalName internal name of the nest host class
+             */
+            @Override
+            public void visitNestHost(String nestHostInternalName) {
+                nestHost[0] = nestHostInternalName.replace('/', '.');
+            }
+        }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return nestHost[0];
     }
 
     private static String normalizeOwnerId(String ownerId) {
@@ -432,14 +504,19 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
         return null;
     }
 
-    private void registerDeclaration(MixinDeclaration declaration) {
+    private void registerDeclaration(MixinDeclaration declaration, String ownerId) {
+        if (registeredMixins.contains(declaration.mixinClass())) {
+            return;
+        }
+        Set<String> targetNestHosts = findTargetNestHosts(declaration);
         if (!registeredMixins.add(declaration.mixinClass())) {
             return;
         }
 
         try {
-            registerConfiguration(declaration);
+            registerConfiguration(declaration, ownerId);
             targetClasses.addAll(declaration.targets());
+            nestHostTargets.addAll(targetNestHosts);
             registeredMixinPackages.add(declaration.packageName());
             if (declaration.accessorInterface()) {
                 accessorMixins.add(declaration.mixinClass());
@@ -453,7 +530,7 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
         }
     }
 
-    private void registerConfiguration(MixinDeclaration declaration) {
+    private void registerConfiguration(MixinDeclaration declaration, String ownerId) {
         long sequence = CONFIG_SEQUENCE.incrementAndGet();
         String configName = "mixins/host/" + sequence + ".json";
         String config = mixinConfig(declaration.packageName(), declaration.simpleName(), sequence);
@@ -466,8 +543,8 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
             throw new IllegalStateException(
                     "Mixin configuration [" + configName + "] was rejected for " + declaration.mixinClass());
         }
-        if (declaration.ownerId() != null) {
-            registered.getConfig().decorate(FabricUtil.KEY_MOD_ID, declaration.ownerId());
+        if (ownerId != null) {
+            registered.getConfig().decorate(FabricUtil.KEY_MOD_ID, ownerId);
         }
         LOGGER.trace("Registered Mixin configuration [{}] for {}", registered.getName(), declaration.mixinClass());
     }
@@ -519,8 +596,9 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
             String packageName,
             String simpleName,
             List<String> targets,
-            String ownerId,
-            boolean accessorInterface
+            boolean accessorInterface,
+            boolean hasOwnInnerClasses,
+            byte[] classBytes
     ) {
     }
 
