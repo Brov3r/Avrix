@@ -77,6 +77,33 @@ class KnotClassLoaderIndexedJarLifecycleTest {
         }
     }
 
+    @Test
+    @DisplayName("Should report active URLs with normalization and reject them after close")
+    void shouldReportActiveUrlsWithNormalizationAndRejectThemAfterClose() throws Exception {
+        Path active = tempDir.resolve("active.jar");
+        Files.createDirectories(tempDir.resolve("sub"));
+        Files.writeString(active, "");
+        URL canonicalUrl = active.toUri().toURL();
+        URL aliasUrl = tempDir.resolve("sub").resolve("..").resolve("active.jar").toUri().toURL();
+        assertThat(aliasUrl.toExternalForm()).contains("/../");
+        KnotClassLoader loader = new KnotClassLoader(new URL[0], PARENT);
+        try {
+            loader.addURL(aliasUrl, false);
+
+            assertThat(loader.hasActiveURL(canonicalUrl)).isTrue();
+            assertThat(loader.hasActiveURL(aliasUrl)).isTrue();
+            assertThat(loader.hasActiveURL(tempDir.resolve("missing.jar").toUri().toURL())).isFalse();
+            assertThatThrownBy(() -> loader.hasActiveURL(null)).isInstanceOf(NullPointerException.class);
+
+            loader.close();
+
+            assertThat(loader.hasActiveURL(canonicalUrl)).isFalse();
+            assertThat(loader.hasActiveURL(aliasUrl)).isFalse();
+        } finally {
+            loader.close();
+        }
+    }
+
     private Path createClassJar(String name, Class<?>... types) throws IOException {
         Path jar = tempDir.resolve(name);
         try (JarOutputStream output = new JarOutputStream(Files.newOutputStream(jar))) {

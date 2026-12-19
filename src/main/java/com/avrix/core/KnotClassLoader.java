@@ -23,6 +23,7 @@ import java.security.CodeSigner;
 import java.security.CodeSource;
 import java.security.ProtectionDomain;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -57,6 +58,9 @@ public class KnotClassLoader extends URLClassLoader {
     // Collision diagnostics scan every classpath entry per resource and are only useful while debugging.
     private static final boolean DIAGNOSE_RESOURCE_COLLISIONS =
             Boolean.getBoolean("avrix.debug.resourceCollisions");
+
+    // Only selects a single exact-size array read; larger entries remain fully supported through streaming.
+    private static final int MAX_DIRECT_ENTRY_SIZE = 4 * 1024 * 1024;
 
     private final Set<Path> nativePaths = new CopyOnWriteArraySet<>();
     private final Set<String> registeredUrls = ConcurrentHashMap.newKeySet();
@@ -244,8 +248,7 @@ public class KnotClassLoader extends URLClassLoader {
     /**
      * Adds a URL to the local classpath and optionally indexes the provided class entries.
      * <p>
-     * Passing pre-collected class entries avoids rescanning nonempty class indexes. Empty indexes are verified
-     * against the archive before it is treated as classless. Its manifest is checked to preserve standard classpath
+     * Supplied entries are checked against the archive. An incomplete index falls back to standard classpath
      * ordering. The call has no effect once the loader is closed.
      *
      * @param url                 classpath URL to add
@@ -292,21 +295,16 @@ public class KnotClassLoader extends URLClassLoader {
             return;
         }
 
-        final String key;
-        try {
-            key = url.toURI().normalize().toString();
-        } catch (URISyntaxException e) {
-            LOGGER.error("Invalid URI syntax for URL '{}'", url, e);
-            throw new IllegalArgumentException("Invalid URI syntax in URL: " + url, e);
-        }
+        final String key = normalizedUrlKey(url);
 
-        if (!registeredUrls.add(key)) {
+        if (registeredUrls.contains(key)) {
             LOGGER.trace("URL already registered, skipping: [{}]", formatDisplayName(url));
             return;
         }
 
         int urlPosition = nextUrlPosition++;
         super.addURL(url);
+        registeredUrls.add(key);
 
         boolean indexed = false;
         if (indexClassResources && firstNonIndexedUrlPosition == Integer.MAX_VALUE) {
@@ -350,6 +348,40 @@ public class KnotClassLoader extends URLClassLoader {
      */
     public long getClasspathVersion() {
         return classpathVersion.get();
+    }
+
+    /**
+     * Checks whether a normalized URL is currently active on the open classpath.
+     *
+     * <p>The loader must be open and the normalized URL must have been registered by an earlier
+     * {@link #addURL(URL)} call. Returns {@code false} after {@link #close()} even for previously registered URLs.
+     *
+     * @param url classpath URL to inspect
+     * @return {@code true} when the loader is open and the normalized URL is registered
+     * @throws NullPointerException     if {@code url} is null
+     * @throws IllegalArgumentException if the URL cannot be converted to a valid URI
+     */
+    public synchronized boolean hasActiveURL(URL url) {
+        String key = normalizedUrlKey(url);
+        return !closed && registeredUrls.contains(key);
+    }
+
+    /**
+     * Normalizes a URL into the key used for classpath registration checks.
+     *
+     * @param url classpath URL to normalize
+     * @return normalized URI string
+     * @throws NullPointerException     if {@code url} is null
+     * @throws IllegalArgumentException if the URL cannot be converted to a valid URI
+     */
+    private static String normalizedUrlKey(URL url) {
+        Objects.requireNonNull(url, "URL cannot be null");
+        try {
+            return url.toURI().normalize().toString();
+        } catch (URISyntaxException e) {
+            LOGGER.error("Invalid URI syntax for URL '{}'", url, e);
+            throw new IllegalArgumentException("Invalid URI syntax in URL: " + url, e);
+        }
     }
 
     /**
@@ -504,7 +536,13 @@ public class KnotClassLoader extends URLClassLoader {
                     );
                     indexedClass = true;
                 }
-                return indexedClass || isClasslessJar(url, null);
+                if (!indexedClass) {
+                    return hasNoClassLookupEntries(jar);
+                }
+                // Every class must be covered by this URL or an earlier winner before later indexes are safe.
+                return jar.stream().map(JarEntry::getName).noneMatch(name -> name.endsWith(".class/")
+                        || (name.endsWith(".class") && !name.startsWith("META-INF/")
+                        && !"module-info.class".equals(name) && !classResourceIndex.containsKey(name)));
             }
         } catch (Exception e) {
             LOGGER.debug("Failed to index class resources for [{}]", formatDisplayName(url), e);
@@ -738,6 +776,20 @@ public class KnotClassLoader extends URLClassLoader {
     }
 
     /**
+     * Checks whether a resource is the exact source bound to a class defined by this open loader.
+     *
+     * @param name binary class name
+     * @param resource resource returned by this loader for the initiated class
+     * @return true only for the original URL instance of a local definition
+     * @throws NullPointerException if the class name is null
+     */
+    public boolean ownsClassResource(String name, URL resource) {
+        Objects.requireNonNull(name, "Class name cannot be null");
+        return !closed && resource != null && definedClassResources.get(name) == resource
+                && findLoadedClass(name) != null;
+    }
+
+    /**
      * Resolves resources while preserving the bytecode source of already initiated classes.
      *
      * <p>Non-class resources and classes not yet initiated retain standard parent-first resource lookup.
@@ -940,8 +992,27 @@ public class KnotClassLoader extends URLClassLoader {
     }
 
     private static byte[] readEntryBytes(JarFile jarFile, JarEntry entry) throws IOException {
-        try (InputStream inputStream = jarFile.getInputStream(entry);
-                ByteArrayOutputStream buffer = new ByteArrayOutputStream(Math.max(4096, inputStream.available()))) {
+        long declaredSize = entry.getSize();
+        try (InputStream inputStream = jarFile.getInputStream(entry)) {
+            if (declaredSize < 0 || declaredSize > MAX_DIRECT_ENTRY_SIZE) {
+                return inputStream.readAllBytes();
+            }
+
+            byte[] bytes = new byte[(int) declaredSize];
+            int bytesRead = inputStream.readNBytes(bytes, 0, bytes.length);
+            if (bytesRead != bytes.length) {
+                // The entry ended early; discard the unused tail instead of returning zero padding.
+                return Arrays.copyOf(bytes, bytesRead);
+            }
+            int trailing = inputStream.read();
+            if (trailing == -1) {
+                return bytes;
+            }
+
+            // Drain the remainder so content beyond the declared size is neither verified partially nor truncated.
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream(bytes.length + 1);
+            buffer.write(bytes);
+            buffer.write(trailing);
             inputStream.transferTo(buffer);
             return buffer.toByteArray();
         }

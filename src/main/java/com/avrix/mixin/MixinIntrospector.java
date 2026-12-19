@@ -6,9 +6,10 @@ import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
-import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Reads target declarations from SpongePowered {@code @Mixin} annotations without loading the mixin class.
@@ -49,7 +50,7 @@ public final class MixinIntrospector {
     }
 
     private static Result scan(ClassReader reader, ClassVisitor visitor) {
-        List<String> targets = new ArrayList<>();
+        Set<String> targets = new LinkedHashSet<>();
         boolean[] annotated = {false};
         reader.accept(new ClassVisitor(Opcodes.ASM9, visitor) {
             /**
@@ -132,7 +133,7 @@ public final class MixinIntrospector {
         return result.targetClasses();
     }
 
-    private static void addTarget(String name, Object value, List<String> targets) {
+    private static void addTarget(String name, Object value, Set<String> targets) {
         if (VALUE.equals(name) && value instanceof Type type) {
             addTarget(targets, type.getClassName());
         } else if (TARGETS.equals(name) && value instanceof String text) {
@@ -140,15 +141,12 @@ public final class MixinIntrospector {
         }
     }
 
-    private static void addTarget(List<String> targets, String target) {
+    private static void addTarget(Set<String> targets, String target) {
         String normalized = target == null ? "" : target.strip();
         if (normalized.isEmpty()) {
             return;
         }
-        String binaryName = normalized.replace('/', '.');
-        if (!targets.contains(binaryName)) {
-            targets.add(binaryName);
-        }
+        targets.add(normalized.replace('/', '.'));
     }
 
     /**

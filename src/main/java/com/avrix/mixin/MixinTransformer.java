@@ -13,10 +13,12 @@ import org.spongepowered.asm.launch.MixinBootstrap;
 import org.spongepowered.asm.mixin.FabricUtil;
 import org.spongepowered.asm.mixin.MixinEnvironment;
 import org.spongepowered.asm.mixin.Mixins;
+import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import org.spongepowered.asm.mixin.gen.Accessor;
 import org.spongepowered.asm.mixin.gen.Invoker;
 import org.spongepowered.asm.mixin.transformer.Config;
 import org.spongepowered.asm.mixin.transformer.IMixinTransformer;
+import org.spongepowered.asm.mixin.transformer.throwables.InvalidMixinException;
 import org.spongepowered.asm.service.ISyntheticClassInfo;
 import org.spongepowered.asm.util.Annotations;
 import org.slf4j.Logger;
@@ -59,9 +61,15 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
     private final Set<String> registeredMixins = ConcurrentHashMap.newKeySet();
     private final Set<String> registeredMixinPackages = ConcurrentHashMap.newKeySet();
     private final Set<String> targetClasses = ConcurrentHashMap.newKeySet();
+    // Package prefixes of registered targets, guarded by this transformer's monitor.
+    private final Set<String> registeredTargetPackages = new HashSet<>();
     private final Set<String> nestHostTargets = ConcurrentHashMap.newKeySet();
     private final Set<String> accessorMixins = ConcurrentHashMap.newKeySet();
     private final Map<String, MixinDeclaration> validatedDeclarations = new HashMap<>();
+    // Guarded by this transformer's monitor.
+    private final Map<String, InvalidMixinException> failedTargets = new HashMap<>();
+    private Field processorField;
+    private Field transformedCountField;
 
     /**
      * Creates a lenient mixin transformer for the provided {@link KnotClassLoader}.
@@ -89,8 +97,7 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
         Objects.requireNonNull(knotClassLoader, "KnotClassLoader cannot be null");
 
         this.strict = strict;
-        this.classProvider = new CompositeClassProvider(knotClassLoader);
-        MixinHostService.configure(knotClassLoader);
+        this.classProvider = MixinHostService.configure(knotClassLoader);
         initializeMixin();
 
         this.environment = MixinEnvironment.getCurrentEnvironment();
@@ -124,10 +131,13 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
      * <p>
      * Classes that are neither targets nor registered accessor interfaces bypass the instance monitor.
      * Eligible transformations remain serialized because Mixin keeps process-wide transformer state.
+     * In strict mode, a required mixin validation failure swallowed by Mixin during the call is rethrown after
+     * Mixin finishes cleanup, and the affected target refuses subsequent transformations.
      *
      * @param className     binary name of the class
      * @param originalBytes original class bytes
      * @return transformed bytes, or {@code null} when no eligible transformation changes the class
+     * @throws InvalidMixinException if a required mixin validation failure was swallowed during strict transformation
      */
     @Override
     public byte[] transform(String className, byte[] originalBytes) {
@@ -140,8 +150,12 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
 
         try {
             byte[] transformed;
-            synchronized (this) {
-                transformed = transformer.transformClass(environment, className, originalBytes);
+            if (strict) {
+                transformed = transformStrict(className, originalBytes);
+            } else {
+                synchronized (this) {
+                    transformed = transformer.transformClass(environment, className, originalBytes);
+                }
             }
             return transformed == null || Arrays.equals(transformed, originalBytes) ? null : transformed;
         } catch (Throwable failure) {
@@ -151,6 +165,62 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
             }
             LOGGER.error("Failed to transform class [{}]; using original bytecode", className, failure);
             return null;
+        }
+    }
+
+    /**
+     * Runs a strict transformation while collecting and publishing validation failures swallowed by Mixin.
+     *
+     * @param className     binary name of the class
+     * @param originalBytes original class bytes
+     * @return transformed bytes, or {@code null} when unchanged
+     * @throws InvalidMixinException if this target was already rejected or a validation failure was swallowed
+     */
+    private byte[] transformStrict(String className, byte[] originalBytes) throws InvalidMixinException {
+        synchronized (this) {
+            InvalidMixinException failed = failedTargets.get(className);
+            if (failed != null) {
+                throw failed;
+            }
+
+            Slf4jMixinLogger.StrictFailure strictFailure = new Slf4jMixinLogger.StrictFailure();
+            byte[] transformed;
+            try {
+                transformed = ScopedValue.where(Slf4jMixinLogger.STRICT_FAILURE, strictFailure)
+                        .call(() -> transformer.transformClass(environment, className, originalBytes));
+            } finally {
+                publishStrictFailures(className, strictFailure.failures());
+            }
+            InvalidMixinException first = strictFailure.first();
+            if (first != null) {
+                throw first;
+            }
+            return transformed;
+        }
+    }
+
+    /**
+     * Records all targets of required mixins whose validation failures Mixin swallowed during a strict transform.
+     *
+     * @param className class currently being transformed
+     * @param failures  swallowed validation failures from the current transformation
+     */
+    private void publishStrictFailures(String className, List<InvalidMixinException> failures) {
+        for (InvalidMixinException failure : failures) {
+            IMixinInfo mixin = failure.getMixin();
+            List<String> targets = mixin == null ? List.of() : mixin.getTargetClasses();
+            boolean recorded = false;
+            if (targets != null) {
+                for (String target : targets) {
+                    if (target != null && !target.isEmpty()) {
+                        failedTargets.putIfAbsent(target.replace('/', '.'), failure);
+                        recorded = true;
+                    }
+                }
+            }
+            if (!recorded) {
+                failedTargets.putIfAbsent(className, failure);
+            }
         }
     }
 
@@ -434,7 +504,9 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
      * Validates declarations against their own packages, all packages in the batch, and all registered packages.
      *
      * <p>Membership is checked by walking the parent package prefixes of every target and probing package sets, so
-     * each target is compared against package names rather than against every declaration.
+     * each target is compared against package names rather than against every declaration. Registered targets are
+     * indexed by package prefix, so the reverse check walks registered targets only when the index confirms a
+     * conflict.
      *
      * @param declarations new declarations from the current batch
      */
@@ -476,7 +548,7 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
 
         // Existing packages already satisfy the reverse invariant against every registered target.
         newPackages.removeAll(registeredMixinPackages);
-        if (!newPackages.isEmpty() && !targetClasses.isEmpty()) {
+        if (!newPackages.isEmpty() && conflictsWithRegisteredTarget(newPackages)) {
             for (String target : targetClasses) {
                 String owningPackage = findOwningMixinPackage(target, newPackages);
                 if (owningPackage != null) {
@@ -486,6 +558,15 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
                 }
             }
         }
+    }
+
+    private boolean conflictsWithRegisteredTarget(Set<String> packages) {
+        for (String packageName : packages) {
+            if (registeredTargetPackages.contains(packageName)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String findOwningMixinPackage(String target, Set<String> packages) {
@@ -515,7 +596,9 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
 
         try {
             registerConfiguration(declaration, ownerId);
-            targetClasses.addAll(declaration.targets());
+            for (String target : declaration.targets()) {
+                registerTarget(target);
+            }
             nestHostTargets.addAll(targetNestHosts);
             registeredMixinPackages.add(declaration.packageName());
             if (declaration.accessorInterface()) {
@@ -527,6 +610,20 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
         } catch (RuntimeException e) {
             registeredMixins.remove(declaration.mixinClass());
             throw e;
+        }
+    }
+
+    private void registerTarget(String target) {
+        if (!targetClasses.add(target)) {
+            return;
+        }
+        int separator = target.lastIndexOf('.');
+        while (separator > 0) {
+            String packagePrefix = target.substring(0, separator);
+            if (!registeredTargetPackages.add(packagePrefix)) {
+                break;
+            }
+            separator = packagePrefix.lastIndexOf('.');
         }
     }
 
@@ -572,23 +669,30 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
      * Avrix can register plugin mixins after game classes have already been transformed, so the processed counter is
      * reset to let the next transform pick up newly registered configurations.
      */
-    private static void requestConfigSelection() {
+    private void requestConfigSelection() {
         Object activeTransformer = MixinEnvironment.getCurrentEnvironment().getActiveTransformer();
         if (activeTransformer == null) {
             return;
         }
 
         try {
-            Field processorField = activeTransformer.getClass().getDeclaredField("processor");
-            processorField.setAccessible(true);
+            processorField = resolveField(processorField, activeTransformer.getClass(), "processor");
             Object processor = processorField.get(activeTransformer);
 
-            Field transformedCountField = processor.getClass().getDeclaredField("transformedCount");
-            transformedCountField.setAccessible(true);
+            transformedCountField = resolveField(transformedCountField, processor.getClass(), "transformedCount");
             transformedCountField.setInt(processor, 0);
         } catch (ReflectiveOperationException | RuntimeException e) {
             LOGGER.warn("Unable to request a new Mixin configuration selection pass", e);
         }
+    }
+
+    private static Field resolveField(Field current, Class<?> owner, String name) throws NoSuchFieldException {
+        if (current != null && current.getDeclaringClass() == owner) {
+            return current;
+        }
+        Field field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
     }
 
     private record MixinDeclaration(
@@ -603,7 +707,13 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
     }
 
     private String mixinConfig(String packageName, String simpleName, long sequence) {
-        int priority = BASE_PRIORITY + (int) (sequence % 100_000L);
+        if (sequence > (long) Integer.MAX_VALUE - BASE_PRIORITY) {
+            throw new IllegalStateException(
+                    "Mixin configuration priority overflow at sequence [" + sequence
+                            + "]: maximum supported priority is " + Integer.MAX_VALUE
+            );
+        }
+        int priority = BASE_PRIORITY + (int) sequence;
         return new StringBuilder(192)
                 .append('{')
                 .append("\"required\":").append(strict).append(',')

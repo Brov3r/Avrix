@@ -64,6 +64,19 @@ class KnotClassLoaderClasslessIndexTest {
     }
 
     @Test
+    void shouldPreserveEarlierWinnerWhenANonemptyIndexOmitsIt() throws Exception {
+        String other = "index/classless/Other.class";
+        Path first = jar("first.jar", manifest(), Map.of(RESOURCE, fixture("first"), other, new byte[]{1}));
+        Path last = jar("last.jar", manifest(), Map.of(RESOURCE, fixture("last")));
+        try (KnotClassLoader loader = loader()) {
+            loader.addURL(first.toUri().toURL(), true, List.of(other));
+            loader.addURL(last.toUri().toURL());
+            assertThat(loader.findResource(RESOURCE)).isEqualTo(loader.findResources(RESOURCE).nextElement());
+            assertWinner(loader, first, "first");
+        }
+    }
+
+    @Test
     void shouldNotTrustAProvidedListWhoseEntriesAreAllExcludedFromTheIndex() throws Exception {
         Path first = jar("first.jar", manifest(), Map.of(RESOURCE, fixture("first")));
         Path last = jar("last.jar", manifest(), Map.of(RESOURCE, fixture("last")));

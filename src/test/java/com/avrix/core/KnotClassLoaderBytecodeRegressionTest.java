@@ -9,7 +9,9 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,7 +21,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
+import java.util.zip.ZipEntry;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -188,6 +192,87 @@ class KnotClassLoaderBytecodeRegressionTest {
             assertThat(loaded.getClassLoader()).isSameAs(loader);
             assertThat(loaded.getField("ORIGIN").get(null)).isEqualTo("barrier");
             assertThat(loaded.getProtectionDomain().getCodeSource().getLocation()).isEqualTo(barrierUrl);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 1024, 4 * 1024 * 1024, 4 * 1024 * 1024 + 1})
+    @DisplayName("Should read JAR entries across direct and streaming size boundaries without altering bytes")
+    void shouldReadEntriesAcrossSizeBoundaries(int size) throws Exception {
+        String entryName = "sizes/entry-" + size + ".bin";
+        byte[] payload = patternedBytes(size);
+        Path jar = writeJar(tempDir.resolve("size-" + size + ".jar"), Map.of(entryName, payload));
+
+        try (KnotClassLoader loader = new KnotClassLoader(
+                new URL[]{jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
+            URL resource = loader.findResource(entryName);
+
+            assertThat(resource).isNotNull();
+            assertThat(loader.readClassBytes(resource)).isEqualTo(payload);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 3, 8, 10})
+    @DisplayName("Should drain entries and preserve actual bytes for any declared size")
+    void shouldPreserveActualBytesForDeclaredSize(int declaredSize) throws Exception {
+        byte[] actualBytes = {10, 20, 30, 40, 50, 60, 70, 80};
+        Path baseJar = writeJar(tempDir.resolve("reported-size.jar"), Map.of("placeholder.txt", new byte[]{0}));
+        JarEntry entry = new JarEntry("entry.bin");
+        if (declaredSize >= 0) {
+            entry.setSize(declaredSize);
+        }
+        Method method = KnotClassLoader.class.getDeclaredMethod("readEntryBytes", JarFile.class, JarEntry.class);
+        method.setAccessible(true);
+
+        try (TrackingJarFile jarFile = new TrackingJarFile(baseJar, actualBytes)) {
+            assertThat((byte[]) method.invoke(null, jarFile, entry)).isEqualTo(actualBytes);
+            assertThat(jarFile.eofReached).as("entry stream reached EOF").isTrue();
+        }
+    }
+
+    private static byte[] patternedBytes(int size) {
+        byte[] bytes = new byte[size];
+        for (int index = 0; index < bytes.length; index++) {
+            bytes[index] = (byte) (index * 31 + (index >>> 8) + 7);
+        }
+        return bytes;
+    }
+
+    private static final class TrackingJarFile extends JarFile {
+        private final byte[] bytes;
+        private boolean eofReached;
+
+        private TrackingJarFile(Path jar, byte[] bytes) throws IOException {
+            super(jar.toFile(), false);
+            this.bytes = bytes;
+        }
+
+        /**
+         * Opens a stream over the configured fixture bytes instead of the real entry data.
+         *
+         * @param entry entry whose stream is requested
+         * @return stream over the configured fixture bytes
+         */
+        @Override
+        public InputStream getInputStream(ZipEntry entry) {
+            return new InputStream() {
+                private int position;
+
+                /**
+                 * Reads the next configured byte and records when the stream reaches EOF.
+                 *
+                 * @return next byte, or {@code -1} at the end of the configured data
+                 */
+                @Override
+                public int read() {
+                    if (position >= bytes.length) {
+                        eofReached = true;
+                        return -1;
+                    }
+                    return bytes[position++] & 0xff;
+                }
+            };
         }
     }
 

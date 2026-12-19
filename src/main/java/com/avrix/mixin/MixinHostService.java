@@ -40,9 +40,9 @@ public final class MixinHostService extends MixinServiceAbstract {
     private static final Logger LOGGER = LoggerFactory.getLogger(MixinHostService.class);
 
     private static final Map<String, String> SYNTHETIC_CONFIGS = new ConcurrentHashMap<>();
-    private static volatile KnotClassLoader classLoader;
+    private static volatile Binding binding = new Binding(null, null);
 
-    private final CompositeClassProvider bytecodeProvider = new CompositeClassProvider(MixinHostService::classLoader);
+    private final CompositeClassProvider bytecodeProvider = CompositeClassProvider.forActiveHost();
     private final MixinHostClassProvider classProvider = new MixinHostClassProvider(MixinHostService::classLoader);
     private final MixinHostClassTracker classTracker = new MixinHostClassTracker(MixinHostService::classLoader);
     private final ITransformerProvider transformerProvider = new EmptyTransformerProvider();
@@ -57,13 +57,24 @@ public final class MixinHostService extends MixinServiceAbstract {
     }
 
     /**
-     * Configures the class loader used by the Mixin service.
+     * Configures the class loader used by the Mixin service and returns its shared bytecode provider.
+     *
+     * <p>The loader and its fixed bytecode provider are published together atomically. Reconfiguring the same
+     * loader reuses the existing provider so preflight and Mixin host lookups keep sharing one bytecode cache.
      *
      * @param classLoader active Avrix class loader
+     * @return fixed bytecode provider bound to the configured loader
      * @throws NullPointerException if {@code classLoader} is null
      */
-    static void configure(KnotClassLoader classLoader) {
-        MixinHostService.classLoader = Objects.requireNonNull(classLoader, "KnotClassLoader cannot be null");
+    static synchronized CompositeClassProvider configure(KnotClassLoader classLoader) {
+        Objects.requireNonNull(classLoader, "KnotClassLoader cannot be null");
+        Binding current = binding;
+        if (current.classLoader() == classLoader) {
+            return current.bytecodeProvider();
+        }
+        CompositeClassProvider provider = new CompositeClassProvider(classLoader);
+        binding = new Binding(classLoader, provider);
+        return provider;
     }
 
     /**
@@ -72,7 +83,16 @@ public final class MixinHostService extends MixinServiceAbstract {
      * @return active class loader, or {@code null} before Avrix initializes Mixin
      */
     static KnotClassLoader classLoader() {
-        return classLoader;
+        return binding.classLoader();
+    }
+
+    /**
+     * Returns the fixed bytecode provider of the currently configured class loader binding.
+     *
+     * @return active fixed bytecode provider, or {@code null} before Avrix initializes Mixin
+     */
+    static CompositeClassProvider currentBytecodeProvider() {
+        return binding.bytecodeProvider();
     }
 
     /**
@@ -106,7 +126,7 @@ public final class MixinHostService extends MixinServiceAbstract {
      */
     @Override
     public boolean isValid() {
-        return classLoader != null;
+        return binding.classLoader() != null;
     }
 
     /**
@@ -146,9 +166,14 @@ public final class MixinHostService extends MixinServiceAbstract {
     }
 
     /**
-     * Returns the bytecode provider backed by the Avrix class loader.
+     * Returns a bytecode provider that follows the currently configured class loader.
      *
-     * @return bytecode provider
+     * <p>The returned provider stays valid across configuration changes: each lookup resolves bytecode through the
+     * fixed provider published for the current loader, so previously obtained service providers continue to see
+     * loader changes. Before configuration, lookups fail with {@link ClassNotFoundException} instead of an
+     * unexpected runtime failure.
+     *
+     * @return dynamic bytecode provider following the active class loader
      */
     @Override
     public IClassBytecodeProvider getBytecodeProvider() {
@@ -252,7 +277,7 @@ public final class MixinHostService extends MixinServiceAbstract {
             return new ByteArrayInputStream(syntheticConfig.getBytes(StandardCharsets.UTF_8));
         }
 
-        KnotClassLoader loader = classLoader;
+        KnotClassLoader loader = classLoader();
         return loader == null ? null : loader.getResourceAsStream(name);
     }
 
@@ -285,6 +310,15 @@ public final class MixinHostService extends MixinServiceAbstract {
     @Override
     public MixinEnvironment.CompatibilityLevel getMaxCompatibilityLevel() {
         return MixinEnvironment.CompatibilityLevel.JAVA_25;
+    }
+
+    /**
+     * Immutable publication of the active flat class loader and its fixed bytecode provider.
+     *
+     * @param classLoader      active flat class loader, or {@code null} before configuration
+     * @param bytecodeProvider fixed bytecode provider for the active loader, or {@code null} before configuration
+     */
+    private record Binding(KnotClassLoader classLoader, CompositeClassProvider bytecodeProvider) {
     }
 
     private static final class EmptyTransformerProvider implements ITransformerProvider {

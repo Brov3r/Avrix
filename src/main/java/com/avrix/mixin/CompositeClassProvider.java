@@ -22,7 +22,8 @@ import java.util.function.Supplier;
  *
  * <p>Reads raw bytecode from the unified {@link KnotClassLoader}, the platform runtime class loader, and the system
  * class path. Lookups follow the flat classloader's parent-delegation policy so Mixin sees the same class versions
- * that the application will define.
+ * that the application will define. Class names may be supplied in binary ({@code a.b.C}) or internal
+ * ({@code a/b/C}) form; internal names are normalized to binary form before any cache or classloader lookup.
  */
 public final class CompositeClassProvider implements IClassBytecodeProvider {
 
@@ -30,6 +31,7 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
     private static final ClassLoader PLATFORM_CLASS_LOADER = ClassLoader.getPlatformClassLoader();
 
     private final Supplier<KnotClassLoader> classLoaderSupplier;
+    private final boolean activeHostDelegate;
 
     private volatile CacheSnapshot currentSnapshot =
             new CacheSnapshot(null, -1L, new ConcurrentHashMap<>());
@@ -57,47 +59,74 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
      */
     public CompositeClassProvider(Supplier<KnotClassLoader> classLoaderSupplier) {
         this.classLoaderSupplier = Objects.requireNonNull(classLoaderSupplier, "Class loader supplier cannot be null");
+        this.activeHostDelegate = false;
+    }
+
+    private CompositeClassProvider() {
+        this.classLoaderSupplier = null;
+        this.activeHostDelegate = true;
+    }
+
+    /**
+     * Creates a provider that delegates every lookup to the fixed provider of the active Mixin host binding.
+     *
+     * @return dynamic provider following the current Mixin host class loader binding
+     */
+    static CompositeClassProvider forActiveHost() {
+        return new CompositeClassProvider();
     }
 
     /**
      * Obtains raw bytecode using the flat classloader's parent-delegation policy.
-     * <p>
-     * Cached entries are reused while their source remains the first matching resource on the current classpath.
-     * Adding an unrelated classpath entry therefore keeps existing entries instead of discarding the whole cache.
      *
-     * @param name the fully qualified binary name of the class
+     * <p>Both binary names such as {@code com.example.ClassName} and internal names such as
+     * {@code com/example/ClassName} are accepted; internal names are normalized to binary form before cache and
+     * class loader lookups. Cached entries are reused while their source remains the first matching resource on the
+     * current classpath. Adding an unrelated classpath entry therefore keeps existing entries instead of discarding
+     * the whole cache.
+     *
+     * @param name the fully qualified class name in binary or internal form
      * @return the raw bytecode array
      * @throws NullPointerException   if {@code name} is null
      * @throws ClassNotFoundException if the class bytecode could not be found
      */
     public byte[] getClass(String name) throws ClassNotFoundException {
         Objects.requireNonNull(name, "Class name cannot be null");
+        if (activeHostDelegate) {
+            CompositeClassProvider current = MixinHostService.currentBytecodeProvider();
+            if (current == null) {
+                throw new ClassNotFoundException("No active class loader for: " + name);
+            }
+            return current.getClass(name);
+        }
+        String className = name.replace('/', '.');
 
         KnotClassLoader classLoader = classLoaderSupplier.get();
         if (classLoader == null) {
             throw new ClassNotFoundException("No active class loader for: " + name);
         }
         CacheSnapshot snapshot = snapshotFor(classLoader);
-        String resourcePath = name.replace('.', '/').concat(".class");
         long classpathVersion = classLoader.getClasspathVersion();
-        boolean initiated = classLoader.isClassLoaded(name);
+        boolean initiated = classLoader.isClassLoaded(className);
 
-        CachedClass cached = snapshot.classes().get(name);
+        CachedClass cached = snapshot.classes().get(className);
+        if (cached != null && cached.classpathVersion() == classpathVersion && cached.initiated() == initiated) {
+            return cached.bytes();
+        }
+
+        String resourcePath = className.replace('.', '/').concat(".class");
         if (cached != null) {
-            if (cached.classpathVersion() == classpathVersion && cached.initiated() == initiated) {
-                return cached.bytes();
-            }
-            URL currentSource = resolveSource(classLoader, name, resourcePath);
+            URL currentSource = resolveSource(classLoader, className, resourcePath);
             if (currentSource != null && sameResource(currentSource, cached.source())) {
-                snapshot.classes().put(name,
+                snapshot.classes().put(className,
                         new CachedClass(currentSource, cached.bytes(), classpathVersion, initiated));
                 return cached.bytes();
             }
         }
 
-        ResolvedResource resolved = resolveResource(classLoader, name, resourcePath);
+        ResolvedResource resolved = resolveResource(classLoader, className, resourcePath);
         if (resolved != null) {
-            snapshot.classes().put(name,
+            snapshot.classes().put(className,
                     new CachedClass(resolved.source(), resolved.bytes(), classpathVersion, initiated));
             return resolved.bytes();
         }
@@ -108,7 +137,7 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
     /**
      * Reads a class into an ASM node for Mixin processing.
      *
-     * @param name the fully qualified binary name of the class
+     * @param name the fully qualified class name in binary or internal form
      * @return parsed class node
      * @throws ClassNotFoundException if the bytecode cannot be found
      * @throws IOException            if the class file cannot be read
@@ -121,7 +150,7 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
     /**
      * Reads a class into an ASM node for Mixin processing.
      *
-     * @param name            the fully qualified binary name of the class
+     * @param name            the fully qualified class name in binary or internal form
      * @param runTransformers whether transformer processing is requested
      * @return parsed class node
      * @throws ClassNotFoundException if the bytecode cannot be found
@@ -139,7 +168,7 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
      * {@link MixinTransformer} before definition. Reader flags are forwarded to ASM unchanged so Mixin can request
      * reduced parsing such as {@link ClassReader#SKIP_CODE}.
      *
-     * @param name           the fully qualified binary name of the class
+     * @param name           the fully qualified class name in binary or internal form
      * @param runTransformers whether transformer processing is requested
      * @param readerFlags    flags to pass to {@code ClassReader.accept}
      * @return parsed class node
@@ -240,7 +269,10 @@ public final class CompositeClassProvider implements IClassBytecodeProvider {
             if (!readBytes) {
                 return new ResolvedResource(source, null);
             }
-            byte[] bytes = readResourceBytes(classLoader, source, !initiated && step == 1);
+            boolean local = initiated
+                    ? "jar".equals(source.getProtocol()) && classLoader.ownsClassResource(name, source)
+                    : step == 1;
+            byte[] bytes = readResourceBytes(classLoader, source, local);
             if (bytes != null) {
                 return new ResolvedResource(source, bytes);
             }

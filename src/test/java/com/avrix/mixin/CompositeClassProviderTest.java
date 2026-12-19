@@ -17,6 +17,7 @@ import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -35,6 +36,39 @@ class CompositeClassProviderTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void shouldUseLoaderJarCacheForBoundLocalClassOnlyWhileOpen() throws Exception {
+        String name = "sample.Bound";
+        byte[] bytes = fixtureClass(name);
+        Path jar = tempDir.resolve("bound.jar");
+        createJar(jar, Map.of("sample/Bound.class", bytes));
+        AtomicInteger reads = new AtomicInteger();
+        URL bound;
+        var loader = new KnotClassLoader(new URL[]{jar.toUri().toURL()}, PARENT) {
+            /**
+             * Counts requests routed through the loader's archive cache.
+             *
+             * @param resource selected class resource
+             * @return original class bytes
+             * @throws IOException if the resource cannot be read
+             */
+            @Override
+            public byte[] readClassBytes(URL resource) throws IOException {
+                reads.incrementAndGet();
+                return super.readClassBytes(resource);
+            }
+        };
+        try (loader) {
+            loader.loadClass(name);
+            bound = loader.getResource("sample/Bound.class");
+            assertThat(loader.ownsClassResource(name, bound)).isTrue();
+            assertThat(loader.ownsClassResource(name, bound.toURI().toURL())).isFalse();
+            assertThat(new CompositeClassProvider(loader).getClass("sample/Bound")).isEqualTo(bytes);
+            assertThat(reads.get()).isOne();
+        }
+        assertThat(loader.ownsClassResource(name, bound)).isFalse();
+    }
 
     @Test
     @DisplayName("Should reject a null KnotClassLoader")
@@ -247,6 +281,69 @@ class CompositeClassProviderTest {
             assertThat(loader.loadClass(parentName).getClassLoader()).isSameAs(parent);
             assertThat(provider.getClass(localName)).isEqualTo(localBytes);
             assertThat(provider.getClass(parentName)).isEqualTo(parentBytes);
+        }
+    }
+
+    /**
+     * Verifies that internal and binary names resolve identically for parent-first collisions before and after
+     * class initiation.
+     *
+     * @throws Exception if fixture creation or class loading fails
+     */
+    @Test
+    public void shouldNormalizeInternalNamesForParentFirstCollision() throws Exception {
+        String name = "com.avrix.fixture.ParentNormalized";
+        String internalName = name.replace('.', '/');
+        String resource = internalName + ".class";
+        byte[] parentBytes = fixtureClass(name, "parent");
+        byte[] localBytes = fixtureClass(name, "local");
+        Path parentJar = tempDir.resolve("parent-normalized.jar");
+        Path localJar = tempDir.resolve("local-normalized.jar");
+        createJar(parentJar, Map.of(resource, parentBytes));
+        createJar(localJar, Map.of(resource, localBytes));
+
+        try (var parent = new URLClassLoader(new URL[]{parentJar.toUri().toURL()}, PARENT);
+             var loader = new KnotClassLoader(new URL[]{localJar.toUri().toURL()}, parent)) {
+            var provider = new CompositeClassProvider(loader);
+
+            assertThat(provider.getClass(name)).isEqualTo(parentBytes);
+            assertThat(provider.getClass(internalName)).isEqualTo(parentBytes);
+
+            Class<?> loaded = Class.forName(name, false, loader);
+            assertThat(loaded.getClassLoader()).isSameAs(parent);
+
+            assertThat(provider.getClass(name)).isEqualTo(parentBytes);
+            assertThat(provider.getClass(internalName)).isEqualTo(parentBytes);
+        }
+    }
+
+    /**
+     * Verifies that internal and binary names resolve identically for local-first plugin classes.
+     *
+     * @throws Exception if fixture creation or class loading fails
+     */
+    @Test
+    public void shouldNormalizeInternalNamesForLocalFirstClasses() throws Exception {
+        String name = "example.fixture.NormalizedLocal";
+        String internalName = name.replace('.', '/');
+        String resource = internalName + ".class";
+        byte[] localBytes = fixtureClass(name, "local");
+        byte[] parentBytes = fixtureClass(name, "parent");
+        Path parentJar = tempDir.resolve("parent-local-first.jar");
+        Path localJar = tempDir.resolve("local-first.jar");
+        createJar(parentJar, Map.of(resource, parentBytes));
+        createJar(localJar, Map.of(resource, localBytes));
+
+        try (var parent = new URLClassLoader(new URL[]{parentJar.toUri().toURL()}, PARENT);
+             var loader = new KnotClassLoader(new URL[]{localJar.toUri().toURL()}, parent)) {
+            var provider = new CompositeClassProvider(loader);
+
+            assertThat(provider.getClass(name)).isEqualTo(localBytes);
+            assertThat(provider.getClass(internalName)).isEqualTo(localBytes);
+            assertThat(Class.forName(name, false, loader).getClassLoader()).isSameAs(loader);
+
+            assertThat(provider.getClass(name)).isEqualTo(localBytes);
+            assertThat(provider.getClass(internalName)).isEqualTo(localBytes);
         }
     }
 

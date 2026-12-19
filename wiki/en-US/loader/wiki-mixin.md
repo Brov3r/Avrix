@@ -126,6 +126,16 @@ loading; without `--strict` the affected class is loaded without the failed tran
 
 Multi-release JARs are supported for ordinary classes, mixin targets, and wildcard class discovery.
 
+The loader core has no configurable quota on the total number of plugins or mixins; practical limits come from the
+JVM and Mixin. The final bytecode of each method, including a target method after injection, must keep the instruction
+array length `code_length` inside its `Code` attribute at or below 65,535 bytes; this is not the size of the whole
+`Code` attribute. Each class is also subject to the JVM's per-class constant-pool limit (`constant_pool_count` below
+65,536), which a large mixin or target class can exhaust even when every method's `code_length` fits. A generated
+`@Inject` helper method has its own `code_length` limit, separate from the instructions added at the injection call
+site in the target method. Generated mixin-config priorities increase with registration order and no longer reset
+every 100,000 configurations. The technical maximum for the synthetic configuration counter per JVM is
+`Integer.MAX_VALUE - 1000 = 2,147,482,647`; this is not a capacity guarantee (overflow is rejected).
+
 For diagnostics, enable `-Dconsole.level=DEBUG`: successful registration includes the mixin class and its targets.
 The owner in Mixin messages is the metadata plugin ID, not the Workshop ID.
 `CallbackInfo` for `void` and `CallbackInfoReturnable<T>` for return values are standard `@Inject` parameters.
