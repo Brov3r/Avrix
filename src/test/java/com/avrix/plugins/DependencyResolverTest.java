@@ -1,5 +1,6 @@
 package com.avrix.plugins;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -54,14 +55,6 @@ class DependencyResolverTest {
     }
 
     @Test
-    @DisplayName("Should reject uppercase identifiers at the metadata layer")
-    void shouldRejectUppercaseIdentifiers() {
-        assertThatThrownBy(() -> meta("Plugin", "1.0.0"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("must match identifier pattern");
-    }
-
-    @Test
     @DisplayName("Should warn and continue when a declared conflict is installed in lenient mode")
     void shouldWarnOnConflictInLenientMode() {
         var pluginA = builder("plugin-a", "1.0.0").conflicts("plugin-b").build();
@@ -79,8 +72,9 @@ class DependencyResolverTest {
             logger.detachAppender(appender);
         }
 
-        assertThat(appender.list).anySatisfy(event -> assertThat(event.getFormattedMessage())
-                .contains("Plugin [plugin-a] conflicts with installed plugin [plugin-b]"));
+        assertThat(appender.list).filteredOn(event -> event.getLevel() == Level.WARN)
+                .extracting(ILoggingEvent::getFormattedMessage)
+                .contains("Plugin [plugin-a] conflicts with installed plugin [plugin-b]");
     }
 
     @Test
@@ -185,20 +179,8 @@ class DependencyResolverTest {
     }
 
     @Test
-    @DisplayName("Should reject an invalid dependency constraint at the metadata layer")
-    void shouldRejectInvalidConstraintBeforeResolution() {
-        assertThatThrownBy(() -> withDependencies("consumer", "1.0.0", Map.of("missing", "not-a-valid-range")))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Dependency [missing] has invalid version constraint");
-    }
-
-    @Test
-    @DisplayName("Should reject malformed versions at the metadata layer and report constraint mismatches")
-    void shouldRejectMalformedVersionsAndDistinguishMismatch() {
-        assertThatThrownBy(() -> meta("provider", "not-a-semver"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Invalid plugin version");
-
+    @DisplayName("Should report the required constraint and the incompatible installed version")
+    void shouldReportVersionMismatch() {
         var resolver = new DependencyResolver(List.of());
         var newerProvider = meta("provider", "3.0.0");
         var incompatibleConsumer = withDependencies("consumer", "1.0.0", Map.of("provider", "^2.1.0"));
@@ -273,8 +255,9 @@ class DependencyResolverTest {
             logger.detachAppender(appender);
         }
 
-        assertThat(appender.list).anySatisfy(event -> assertThat(event.getFormattedMessage())
-                .contains("Plugin [plugin] declares loadBefore for unknown plugin [missing-target]"));
+        assertThat(appender.list).filteredOn(event -> event.getLevel() == Level.WARN)
+                .extracting(ILoggingEvent::getFormattedMessage)
+                .contains("Plugin [plugin] declares loadBefore for unknown plugin [missing-target]");
     }
 
     @Test
@@ -310,13 +293,13 @@ class DependencyResolverTest {
     void shouldHonorDirectSoftOrdering() {
         var resolver = new DependencyResolver(List.of());
 
-        var a = builder("a", "1.0.0").loadAfter("b").build();
-        var b = builder("b", "1.0.0").loadBefore("c").build();
+        var a = meta("a", "1.0.0");
+        var b = builder("b", "1.0.0").loadAfter("c").loadBefore("a").build();
         var c = meta("c", "1.0.0");
 
-        var result = resolver.resolve(List.of(c, a, b));
+        var result = resolver.resolve(List.of(a, b, c));
 
-        assertThat(result).extracting(Metadata::id).containsExactly("b", "a", "c");
+        assertThat(result).extracting(Metadata::id).containsExactly("c", "b", "a");
     }
 
     @Test

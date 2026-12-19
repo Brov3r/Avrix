@@ -80,7 +80,11 @@ class LogRetentionTest {
 
     @Test
     void shouldIgnoreMissingLogDirectory() {
-        LogRetention.cleanup(logDirectory.resolve("missing"), 7, 100L);
+        Path missing = logDirectory.resolve("missing");
+
+        LogRetention.cleanup(missing, 7, 100L);
+
+        assertThat(missing).doesNotExist();
     }
 
     private Path writeLog(String name, int size, Instant modified) throws IOException {

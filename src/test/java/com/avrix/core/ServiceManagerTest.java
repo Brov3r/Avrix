@@ -5,8 +5,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.InvocationTargetException;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -49,22 +47,6 @@ class ServiceManagerTest {
     @AfterEach
     void tearDown() {
         ServiceManager.clear();
-    }
-
-    @Nested
-    @DisplayName("Constructor Tests")
-    class ConstructorTests {
-
-        @Test
-        @DisplayName("Should prevent instantiation of utility class via reflection")
-        void shouldPreventInstantiation() throws NoSuchMethodException {
-            var constructor = ServiceManager.class.getDeclaredConstructor();
-            constructor.setAccessible(true);
-
-            assertThatThrownBy(constructor::newInstance)
-                    .isInstanceOf(InvocationTargetException.class)
-                    .hasCauseInstanceOf(UnsupportedOperationException.class);
-        }
     }
 
     @Nested

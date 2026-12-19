@@ -49,6 +49,7 @@ class ZomboidEnvironmentDetectorRegressionTest {
 
     @Test
     void shouldDetectClientFromSlashSeparatedMainClassWithClassSuffix(@TempDir Path tempDir) throws Exception {
+        Files.createFile(tempDir.resolve("StartServer64.bat"));
         Files.writeString(tempDir.resolve("ProjectZomboid64.json"),
                 "{\"mainClass\": \"zombie/gamestates/MainScreenState.class\"}", StandardCharsets.UTF_8);
 

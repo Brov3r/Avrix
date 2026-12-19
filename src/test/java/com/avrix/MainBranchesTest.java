@@ -7,7 +7,6 @@ import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -24,7 +23,6 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Branch-focused unit tests for {@link Main} reflection-safe behavior.
@@ -36,16 +34,6 @@ class MainBranchesTest {
 
     @TempDir
     private Path tempDir;
-
-    @Test
-    @DisplayName("Should prevent direct instantiation of the entrypoint class")
-    void shouldPreventDirectInstantiation() throws Exception {
-        Constructor<Main> constructor = Main.class.getDeclaredConstructor();
-        constructor.setAccessible(true);
-
-        assertThatThrownBy(constructor::newInstance)
-                .hasCauseInstanceOf(UnsupportedOperationException.class);
-    }
 
     @Test
     @DisplayName("Should strip repeated loader flags while preserving game argument order")

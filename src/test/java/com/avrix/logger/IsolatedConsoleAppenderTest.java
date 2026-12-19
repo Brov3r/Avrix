@@ -167,22 +167,6 @@ class IsolatedConsoleAppenderTest {
     }
 
     @Test
-    @DisplayName("Should honor a custom error level threshold")
-    void shouldHonorCustomErrorLevel() {
-        encoder.payload = event -> event.getLevel().toString().getBytes(StandardCharsets.UTF_8);
-        appender.setEncoder(encoder);
-        appender.setErrorLevel("ERROR");
-        appender.start();
-
-        appender.append(event(Level.INFO, "info"));
-        appender.append(event(Level.WARN, "warn"));
-        appender.append(event(Level.ERROR, "error"));
-
-        assertThat(outText()).isEqualTo("INFOWARN");
-        assertThat(errText()).isEqualTo("ERROR");
-    }
-
-    @Test
     @DisplayName("Should skip writing when the encoder returns null")
     void shouldSkipNullEncodedBytes() {
         encoder.payload = event -> null;

@@ -67,9 +67,8 @@ class PluginResourceCacheGenerationTest {
         assertThat(PluginResourceCache.read(alias, "value.txt").orElseThrow()).containsExactly(original);
 
         replaceStoredResource(archive, "value.txt", "REPLACED");
-        assertThat(PluginResourceCache.read(alias, "value.txt").orElseThrow()).containsExactly(original);
-
         PluginResourceCache.invalidate(archive);
+        assertThat(resourceCache).isEmpty();
         assertThat(PluginResourceCache.read(archive, "value.txt").orElseThrow())
                 .containsExactly("REPLACED".getBytes(StandardCharsets.UTF_8));
 
@@ -130,28 +129,20 @@ class PluginResourceCacheGenerationTest {
         Path first = tempDir.resolve("first.jar");
         Path second = tempDir.resolve("second.jar");
         writeStoredJar(first, Map.of("value.txt", "ORIGINAL".getBytes(StandardCharsets.UTF_8)));
-        writeStoredJar(second, Map.of("old.txt", "SECOND!!".getBytes(StandardCharsets.UTF_8)));
-        long secondSize = Files.size(second);
-        FileTime secondModified = Files.getLastModifiedTime(second);
+        byte[] otherPayload = "SECOND!!".getBytes(StandardCharsets.UTF_8);
+        writeStoredJar(second, Map.of("other.txt", otherPayload));
         assertThat(PluginResourceCache.entryNames(first)).containsExactly("value.txt");
-        assertThat(PluginResourceCache.entryNames(second)).containsExactly("old.txt");
+        assertThat(PluginResourceCache.entryNames(second)).containsExactly("other.txt");
         assertThat(PluginResourceCache.read(first, "value.txt").orElseThrow())
                 .containsExactly("ORIGINAL".getBytes(StandardCharsets.UTF_8));
-        assertThat(PluginResourceCache.read(second, "old.txt").orElseThrow())
-                .containsExactly("SECOND!!".getBytes(StandardCharsets.UTF_8));
-
-        replaceStoredResource(first, "value.txt", "REPLACED");
-        writeStoredJar(second, Map.of("new.txt", "CHANGED!".getBytes(StandardCharsets.UTF_8)));
-        Files.setLastModifiedTime(second, secondModified);
-        assertThat(Files.size(second)).isEqualTo(secondSize);
+        assertThat(PluginResourceCache.read(second, "other.txt").orElseThrow()).containsExactly(otherPayload);
 
         PluginResourceCache.invalidate(first);
 
-        assertThat(PluginResourceCache.read(first, "value.txt").orElseThrow())
-                .containsExactly("REPLACED".getBytes(StandardCharsets.UTF_8));
-        assertThat(PluginResourceCache.entryNames(second)).containsExactly("old.txt");
-        assertThat(PluginResourceCache.read(second, "old.txt").orElseThrow())
-                .containsExactly("SECOND!!".getBytes(StandardCharsets.UTF_8));
+        synchronized (resourceCache) {
+            assertThat(indexCache).containsOnlyKeys(normalize(second));
+            assertThat(resourceCache.values()).singleElement().isEqualTo(otherPayload);
+        }
     }
 
     @Test

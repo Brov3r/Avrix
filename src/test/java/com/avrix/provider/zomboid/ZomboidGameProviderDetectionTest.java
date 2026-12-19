@@ -56,9 +56,9 @@ class ZomboidGameProviderDetectionTest {
     @Test
     @DisplayName("Should detect the client by executable markers")
     void shouldDetectClientByExecutableMarker() throws Exception {
-        Files.createFile(tempDir.resolve("ProjectZomboid64.exe"));
-        Files.createDirectories(tempDir.resolve("jre64"));
-        useGameDirectory(tempDir);
+        Path install = Files.createDirectory(tempDir.resolve("pzserver"));
+        Files.createFile(install.resolve("ProjectZomboid64.exe"));
+        useGameDirectory(install);
 
         ZomboidGameProvider provider = new ZomboidGameProvider();
 
@@ -83,8 +83,8 @@ class ZomboidGameProviderDetectionTest {
     }
 
     @Test
-    @DisplayName("Should detect the dedicated server by java archive and native libraries")
-    void shouldDetectServerByLayout() throws Exception {
+    @DisplayName("Should detect a server layout until a client launch configuration takes precedence")
+    void shouldPreferClientLaunchConfigOverServerLayout() throws Exception {
         Files.createDirectories(tempDir.resolve("java"));
         Files.createDirectories(tempDir.resolve("natives"));
         Files.createFile(tempDir.resolve("java").resolve("projectzomboid.jar"));
@@ -95,6 +95,14 @@ class ZomboidGameProviderDetectionTest {
 
         assertThat(provider.isServer()).isTrue();
         assertThat(provider.getEnvironment()).isEqualTo(Environment.SERVER);
+
+        Files.writeString(
+                tempDir.resolve("ProjectZomboid64.json"),
+                "{\"mainClass\":\"zombie/gameStates/MainScreenState\"}"
+        );
+        ZomboidGameProvider client = new ZomboidGameProvider();
+        assertThat(client.isServer()).isFalse();
+        assertThat(client.getEnvironment()).isEqualTo(Environment.CLIENT);
     }
 
     @Test
@@ -102,23 +110,6 @@ class ZomboidGameProviderDetectionTest {
     void shouldNotDetectServerFromEmptyLayout() throws Exception {
         Files.createDirectories(tempDir.resolve("java"));
         Files.createDirectories(tempDir.resolve("natives"));
-        useGameDirectory(tempDir);
-
-        ZomboidGameProvider provider = new ZomboidGameProvider();
-
-        assertThat(provider.isServer()).isFalse();
-        assertThat(provider.getEnvironment()).isEqualTo(Environment.CLIENT);
-    }
-
-    @Test
-    @DisplayName("Should prefer the client launch configuration over server-looking directories")
-    void shouldPreferClientLaunchConfigOverServerLayout() throws Exception {
-        Files.createDirectories(tempDir.resolve("java"));
-        Files.createDirectories(tempDir.resolve("natives"));
-        Files.writeString(
-                tempDir.resolve("ProjectZomboid64.json"),
-                "{\"mainClass\":\"zombie/gameStates/MainScreenState\"}"
-        );
         useGameDirectory(tempDir);
 
         ZomboidGameProvider provider = new ZomboidGameProvider();
@@ -213,11 +204,12 @@ class ZomboidGameProviderDetectionTest {
     @Test
     @DisplayName("Should detect the client from the launch configuration main class")
     void shouldDetectClientFromLaunchConfig() throws Exception {
+        Path install = Files.createDirectory(tempDir.resolve("pzserver"));
         Files.writeString(
-                tempDir.resolve("ProjectZomboid64.json"),
+                install.resolve("ProjectZomboid64.json"),
                 "{\"mainClass\":\"zombie/gameStates/MainScreenState\"}"
         );
-        useGameDirectory(tempDir);
+        useGameDirectory(install);
 
         ZomboidGameProvider provider = new ZomboidGameProvider();
 

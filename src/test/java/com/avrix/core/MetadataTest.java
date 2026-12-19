@@ -280,6 +280,19 @@ class MetadataTest {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Dependency [core-lib] has invalid version constraint");
         }
+
+        @Test
+        void shouldRejectInvalidConstraintInDependencyMap() {
+            assertThatThrownBy(() -> new Metadata.Builder()
+                    .schema(SCHEMA)
+                    .id("consumer")
+                    .name("Consumer")
+                    .version("1.0.0")
+                    .dependencies(Map.of("provider", "not-a-valid-range"))
+                    .build())
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Dependency [provider] has invalid version constraint");
+        }
     }
 
     @Nested

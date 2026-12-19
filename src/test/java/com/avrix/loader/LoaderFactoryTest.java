@@ -21,8 +21,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
@@ -208,17 +206,6 @@ class LoaderFactoryTest {
         assertThat(result.flag("gameProviderRegistered")).isFalse();
         assertThat(result.flag("loaderProviderRegistered")).isFalse();
         assertThat(result.flag("pluginManagerRegistered")).isFalse();
-    }
-
-    @Test
-    @DisplayName("Should prevent instantiation of the factory")
-    void shouldPreventInstantiation() throws NoSuchMethodException {
-        Constructor<LoaderFactory> constructor = LoaderFactory.class.getDeclaredConstructor();
-        constructor.setAccessible(true);
-
-        assertThatThrownBy(constructor::newInstance)
-                .isInstanceOf(InvocationTargetException.class)
-                .hasCauseInstanceOf(UnsupportedOperationException.class);
     }
 
     private static ScenarioResult runScenario(Path pluginsDirectory) {

@@ -56,9 +56,10 @@ class ZomboidEnvironmentDetectorTest {
     @Test
     @DisplayName("Should detect a Linux client by its shell launcher")
     void shouldDetectLinuxClientByShellLauncher() throws Exception {
-        Files.createFile(tempDir.resolve("ProjectZomboid64.sh"));
+        Path install = Files.createDirectory(tempDir.resolve("pzserver"));
+        Files.createFile(install.resolve("ProjectZomboid64.sh"));
 
-        Environment environment = new ZomboidEnvironmentDetector().detect(tempDir);
+        Environment environment = new ZomboidEnvironmentDetector().detect(install);
 
         assertThat(environment).isEqualTo(Environment.CLIENT);
     }
@@ -66,11 +67,12 @@ class ZomboidEnvironmentDetectorTest {
     @Test
     @DisplayName("Should detect a macOS client by its application bundle")
     void shouldDetectMacClientByApplicationBundle() throws Exception {
-        Path bundle = tempDir.resolve("Project Zomboid.app");
+        Path install = Files.createDirectory(tempDir.resolve("pzserver"));
+        Path bundle = install.resolve("Project Zomboid.app");
         Files.createDirectories(bundle.resolve("Contents"));
         Files.createFile(bundle.resolve("Contents").resolve("Info.plist"));
 
-        Environment environment = new ZomboidEnvironmentDetector().detect(tempDir);
+        Environment environment = new ZomboidEnvironmentDetector().detect(install);
 
         assertThat(environment).isEqualTo(Environment.CLIENT);
     }
@@ -151,32 +153,31 @@ class ZomboidEnvironmentDetectorTest {
     @Test
     @DisplayName("Should detect a client from the Steam app manifest")
     void shouldDetectClientFromSteamManifest() throws Exception {
-        Path install = tempDir.resolve("steamapps").resolve("common").resolve("ProjectZomboid");
+        Path install = tempDir.resolve("steamapps").resolve("common").resolve("pzserver");
         Files.createDirectories(install);
+        ZomboidEnvironmentDetector detector = new ZomboidEnvironmentDetector();
+        assertThat(detector.detect(install)).isEqualTo(Environment.SERVER);
         Files.writeString(
                 tempDir.resolve("steamapps").resolve("appmanifest_108600.acf"),
-                "\"AppState\"\n{\n\t\"installdir\"\t\t\"ProjectZomboid\"\n}\n"
+                "\"AppState\"\n{\n\t\"installdir\"\t\t\"pzserver\"\n}\n"
         );
 
-        Environment environment = new ZomboidEnvironmentDetector().detect(install);
-
-        assertThat(environment).isEqualTo(Environment.CLIENT);
+        assertThat(detector.detect(install)).isEqualTo(Environment.CLIENT);
     }
 
     @Test
     @DisplayName("Should detect a server from the Steam app manifest")
     void shouldDetectServerFromSteamManifest() throws Exception {
-        Path install = tempDir.resolve("steamapps").resolve("common")
-                .resolve("Project Zomboid Dedicated Server");
+        Path install = tempDir.resolve("steamapps").resolve("common").resolve("ProjectZomboid");
         Files.createDirectories(install);
+        ZomboidEnvironmentDetector detector = new ZomboidEnvironmentDetector();
+        assertThat(detector.detect(install)).isEqualTo(Environment.CLIENT);
         Files.writeString(
                 tempDir.resolve("steamapps").resolve("appmanifest_380870.acf"),
-                "\"AppState\"\n{\n\t\"installdir\"\t\t\"Project Zomboid Dedicated Server\"\n}\n"
+                "\"AppState\"\n{\n\t\"installdir\"\t\t\"ProjectZomboid\"\n}\n"
         );
 
-        Environment environment = new ZomboidEnvironmentDetector().detect(install);
-
-        assertThat(environment).isEqualTo(Environment.SERVER);
+        assertThat(detector.detect(install)).isEqualTo(Environment.SERVER);
     }
 
     @Test

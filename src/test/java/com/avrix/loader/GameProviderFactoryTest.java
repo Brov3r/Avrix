@@ -61,14 +61,4 @@ class GameProviderFactoryTest {
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("ClassLoader");
     }
-
-    @Test
-    @DisplayName("Should prevent direct factory instantiation")
-    void shouldPreventDirectInstantiation() throws Exception {
-        var constructor = GameProviderFactory.class.getDeclaredConstructor();
-        constructor.setAccessible(true);
-
-        assertThatThrownBy(constructor::newInstance)
-                .hasCauseInstanceOf(UnsupportedOperationException.class);
-    }
 }

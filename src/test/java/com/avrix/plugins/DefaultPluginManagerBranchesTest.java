@@ -15,6 +15,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import test.loader.TestGameProvider;
+import test.plugin.LifecyclePlugin;
+import test.plugin.PhaseTracker;
 
 import java.io.File;
 import java.io.IOException;
@@ -61,7 +63,7 @@ class DefaultPluginManagerBranchesTest {
     void setUp() {
         originalContextClassLoader = Thread.currentThread().getContextClassLoader();
         pluginsDirectory = tempRoot.resolve("plugins");
-        classLoader = new KnotClassLoader(new URL[0], ClassLoader.getSystemClassLoader());
+        classLoader = new KnotClassLoader(new URL[0], getClass().getClassLoader());
         Thread.currentThread().setContextClassLoader(classLoader);
     }
 
@@ -346,11 +348,23 @@ class DefaultPluginManagerBranchesTest {
     void shouldKeepClosingForUnknownPluginInLoadOrder() throws Exception {
         DefaultPluginManager manager = createManager(pluginsDirectory, false, Constants.PLUGIN_ICON_NAME);
         manager.init();
-        loadedPluginOrder(manager).add("phantom-plugin");
+        Path jar = createEmptyJar(tempRoot.resolve("live.jar"));
+        Metadata metadata = PluginManagerRegressionFixtures.metadata("live", "1.0.0")
+                .entrypoint(LifecyclePlugin.class.getName()).build();
+        PhaseTracker.reset();
+        try {
+            manager.loadPlugin(new PluginData(jar, null, null, metadata));
+            // Shutdown walks the order backwards, so the unknown ID must come last.
+            loadedPluginOrder(manager).add("phantom-plugin");
 
-        manager.close();
+            manager.close();
 
-        assertThat(manager.getPlugins()).isEmpty();
+            assertThat(PhaseTracker.events()).containsExactly("init:lifecycle", "shutdown:lifecycle");
+            assertThat(manager.getPlugins()).isEmpty();
+        } finally {
+            manager.close();
+            PhaseTracker.reset();
+        }
     }
 
     @Test

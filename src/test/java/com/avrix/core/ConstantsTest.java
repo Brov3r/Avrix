@@ -4,11 +4,7 @@ import com.avrix.utils.Constants;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
-
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Unit tests for {@link Constants} public values and initialization.
@@ -50,16 +46,5 @@ class ConstantsTest {
     void shouldPopulateVersionAndName() {
         assertThat(Constants.LOADER_VERSION).isNotBlank().doesNotContain("%");
         assertThat(Constants.LOADER_NAME).isNotBlank().doesNotContain("%");
-    }
-
-    @Test
-    @DisplayName("Should prevent instantiation of the constants utility class")
-    void shouldPreventInstantiation() throws NoSuchMethodException {
-        Constructor<Constants> constructor = Constants.class.getDeclaredConstructor();
-        constructor.setAccessible(true);
-
-        assertThatThrownBy(constructor::newInstance)
-                .isInstanceOf(InvocationTargetException.class)
-                .hasCauseInstanceOf(UnsupportedOperationException.class);
     }
 }

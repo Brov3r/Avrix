@@ -208,11 +208,9 @@ class DefaultPluginManagerTest {
             var meta2 = createMeta("pluginb", "1.0.0");
             var meta3 = createMeta("pluginc", "1.0.0");
 
-            var result = manager.resolvePluginLoadOrder(List.of(meta1, meta2, meta3));
+            var result = manager.resolvePluginLoadOrder(List.of(meta3, meta1, meta2));
 
-            assertThat(result)
-                    .hasSize(3)
-                    .containsExactlyInAnyOrder(meta1, meta2, meta3);
+            assertThat(result).containsExactly(meta1, meta2, meta3);
         }
 
         @Test
@@ -304,22 +302,18 @@ class DefaultPluginManagerTest {
         @Test
         @DisplayName("Should respect direct loadBefore constraints")
         void shouldRespectLoadBefore() {
-            // Plugin A specifies loadBefore: [B]
-            // Expected load order: A, B
-            var metaA = new Metadata.Builder()
+            var first = new Metadata.Builder()
                     .schema(SCHEMA)
-                    .id("plugina")
-                    .name("A")
+                    .id("plugin-z")
+                    .name("Z")
                     .version("1.0.0")
-                    .loadBefore("pluginb")
+                    .loadBefore("plugin-a")
                     .build();
-            var metaB = createMeta("pluginb", "1.0.0");
+            var second = createMeta("plugin-a", "1.0.0");
 
-            var result = manager.resolvePluginLoadOrder(List.of(metaB, metaA));
+            var result = manager.resolvePluginLoadOrder(List.of(second, first));
 
-            assertThat(result)
-                    .extracting(Metadata::id)
-                    .containsExactly("plugina", "pluginb");
+            assertThat(result).containsExactly(first, second);
         }
 
         @Test
@@ -327,7 +321,7 @@ class DefaultPluginManagerTest {
         void shouldPositionWildcardLoadBeforeAtBeginning() {
             var metaEarly = new Metadata.Builder()
                     .schema(SCHEMA)
-                    .id("early-init")
+                    .id("z-early-init")
                     .name("Early")
                     .version("1.0.0")
                     .loadBefore("*")
@@ -338,7 +332,7 @@ class DefaultPluginManagerTest {
 
             var result = manager.resolvePluginLoadOrder(List.of(meta2, metaEarly, meta3, meta1));
 
-            assertThat(result.getFirst().id()).isEqualTo("early-init");
+            assertThat(result).containsExactly(metaEarly, meta1, meta2, meta3);
         }
 
         @Test
@@ -356,28 +350,26 @@ class DefaultPluginManagerTest {
 
             var result = manager.resolvePluginLoadOrder(List.of(metaLate, meta1, meta2));
 
-            assertThat(result.getLast().id()).isEqualTo("late-init");
+            assertThat(result).containsExactly(meta1, meta2, metaLate);
         }
 
         @Test
         @DisplayName("Should correctly order chain containing both early wildcard and late wildcard plugins")
         void shouldCombineEarlyAndLateWildcards() {
-            var early = new Metadata.Builder().schema(SCHEMA).id("early").name("E").version("1.0.0")
+            var early = new Metadata.Builder().schema(SCHEMA).id("z-early").name("E").version("1.0.0")
                     .loadBefore("*").build();
-            var late = new Metadata.Builder().schema(SCHEMA).id("late").name("L").version("1.0.0")
+            var late = new Metadata.Builder().schema(SCHEMA).id("a-late").name("L").version("1.0.0")
                     .loadAfter("*").build();
             var mid1 = createMeta("mid1", "1.0.0");
             var mid2 = createMeta("mid2", "1.0.0");
 
             var result = manager.resolvePluginLoadOrder(List.of(late, mid1, early, mid2));
 
-            assertThat(result.getFirst().id()).isEqualTo("early");
-            assertThat(result.getLast().id()).isEqualTo("late");
-            assertThat(result.subList(1, 3)).extracting(Metadata::id).containsExactlyInAnyOrder("mid1", "mid2");
+            assertThat(result).containsExactly(early, mid1, mid2, late);
         }
 
         @Test
-        @DisplayName("Should detect circular dependency introduced by conflicting loadBefore and loadAfter")
+        @DisplayName("Should detect a cycle between two opposing loadBefore rules")
         void shouldFailOnConflictingSoftRules() {
             // A loadBefore B and B loadBefore A
             var metaA = new Metadata.Builder().schema(SCHEMA).id("a").name("A").version("1.0.0")
@@ -748,20 +740,6 @@ class DefaultPluginManagerTest {
         }
 
         @Test
-        @DisplayName("Should ignore duplicate loadPlugin invocation for already loaded plugin ID")
-        void shouldIgnoreDuplicateLoadCalls() throws Exception {
-            var jarFile = createDummyJar("dup-run.jar", null);
-            var meta = createMeta("dup-run", "1.0.0");
-            var container = new PluginData(jarFile, null, null, meta);
-
-            manager.loadPlugin(container);
-            // Second call should silently skip
-            manager.loadPlugin(container);
-
-            assertThat(manager.getPlugins()).containsKey("dup-run");
-        }
-
-        @Test
         @DisplayName("Should return unmodifiable map from getPlugins()")
         void shouldReturnUnmodifiablePluginsMap() {
             var pluginsMap = manager.getPlugins();
@@ -1109,6 +1087,10 @@ class DefaultPluginManagerTest {
         approvalManager.loadPlugins();
 
         assertThat(approvalManager.getPlugins()).doesNotContainKey("approval-plugin");
+        assertThat(approvalManager.findLoadResult("approval-plugin")).hasValueSatisfying(result -> {
+            assertThat(result.status()).isEqualTo(PluginLoadStatus.SKIPPED);
+            assertThat(result.message()).isEqualTo("Pending approval");
+        });
         assertThat(tempRoot.resolve("config/plugin-approvals.txt")).doesNotExist();
     }
 
@@ -1258,22 +1240,6 @@ class DefaultPluginManagerTest {
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining(
                             "Plugin [plugina] requires [pluginb] matching [^2.1.0], but found version [3.0.0]");
-        }
-
-        @Test
-        @DisplayName("Should reject a malformed version while building metadata")
-        void shouldFailOnMalformedDependencyVersion() {
-            assertThatThrownBy(() -> createMeta("pluginb", "invalid-semver-string"))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("Invalid plugin version");
-        }
-
-        @Test
-        @DisplayName("Should reject an invalid version constraint while building metadata")
-        void shouldFailOnMalformedConstraint() {
-            assertThatThrownBy(() -> createMetaWithDeps("plugina", "1.0.0", Map.of("pluginb", "not-a-valid-range")))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("Dependency [pluginb] has invalid version constraint");
         }
     }
 

@@ -92,6 +92,7 @@ public class PluginLifecycleSafetyTest {
     public void shouldValidateWholePluginBeforeRegistration() throws IOException {
         jar("broken", "mixins: [example.Valid, example.Broken]\n");
         jar("independent", "");
+        List<List<String>> batches = new ArrayList<>();
         List<String> registered = new ArrayList<>();
         MixinRegistrar registrar = new MixinRegistrar() {
             /**
@@ -105,14 +106,17 @@ public class PluginLifecycleSafetyTest {
             }
 
             /**
-             * Rejects the entire fixture batch before registration.
+             * Records each batch and rejects the invalid declaration.
              *
              * @param names configurations submitted for preflight
-             * @throws IllegalArgumentException whenever preflight is attempted
+             * @throws IllegalArgumentException if the batch contains the broken mixin
              */
             @Override
             public void validateMixins(Collection<String> names) {
-                throw new IllegalArgumentException("Invalid mixin declaration");
+                batches.add(List.copyOf(names));
+                if (names.contains("example.Broken")) {
+                    throw new IllegalArgumentException("Invalid mixin declaration");
+                }
             }
         };
         try (var loader = loader()) {
@@ -120,6 +124,7 @@ public class PluginLifecycleSafetyTest {
             manager.init();
             try {
                 manager.loadPlugins();
+                assertThat(batches).containsExactly(List.of("example.Valid", "example.Broken"));
                 assertThat(registered).isEmpty();
                 assertThat(manager.getPlugins()).containsKey("independent").doesNotContainKey("broken");
             } finally {

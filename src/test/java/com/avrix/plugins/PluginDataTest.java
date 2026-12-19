@@ -392,10 +392,11 @@ class PluginDataTest {
         }
 
         @Test
-        @DisplayName("Should produce informative toString representation")
+        @DisplayName("Should identify physical and synthetic descriptors in toString")
         void shouldProduceFormattedToString() {
             var pluginData = new PluginData(sampleJarPath, null, null, standardMetadata);
             assertThat(pluginData.toString()).contains("test-plugin", "1.0.0", "synthetic=false");
+            assertThat(new PluginData(standardMetadata).toString()).contains("test-plugin", "1.0.0", "synthetic=true");
         }
     }
 }

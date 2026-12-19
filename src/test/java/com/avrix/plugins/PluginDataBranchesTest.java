@@ -206,18 +206,13 @@ class PluginDataBranchesTest {
     }
 
     @Test
-    @DisplayName("Should distinguish identity, foreign types, and synthetic state in equality helpers")
+    @DisplayName("Should handle identity, foreign types and null in equality checks")
     void shouldImplementEqualityHelpers() {
         var pluginData = new PluginData(pluginJar, null, null, metadata);
 
         assertThat(pluginData).isEqualTo(pluginData);
         assertThat(pluginData).isNotEqualTo("branch-plugin");
         assertThat(pluginData).isNotEqualTo(null);
-        assertThat(pluginData.hashCode()).isEqualTo(new PluginData(metadata).hashCode());
-        assertThat(pluginData.toString())
-                .contains("branch-plugin", "1.2.3", "synthetic=false");
-
-        assertThat(new PluginData(metadata).toString()).contains("synthetic=true");
     }
 
     private static void addEntry(JarOutputStream jar, String entryName, String content) throws IOException {

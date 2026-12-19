@@ -21,17 +21,6 @@ class DependencyResolverBranchesTest {
     private static final int SCHEMA = Constants.METADATA_SCHEMA;
 
     @Test
-    @DisplayName("Should ignore a loadBefore target that is not part of the candidate set")
-    void shouldIgnoreMissingLoadBeforeTarget() {
-        var resolver = new DependencyResolver(List.of());
-        var plugin = builder("plugin", "1.0.0").loadBefore("missing-target").build();
-
-        var result = resolver.resolve(List.of(plugin));
-
-        assertThat(result).extracting(Metadata::id).containsExactly("plugin");
-    }
-
-    @Test
     @DisplayName("Should yield to an explicit reverse loadBefore rule over a wildcard loadBefore")
     void shouldYieldToExplicitReverseLoadBefore() {
         var resolver = new DependencyResolver(List.of());
