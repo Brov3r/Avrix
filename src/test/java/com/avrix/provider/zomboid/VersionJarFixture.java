@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.function.Consumer;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -98,6 +99,52 @@ final class VersionJarFixture {
         return archive;
     }
 
+    /**
+     * Builds a game archive with independent version accessors and a caller-defined static initializer.
+     *
+     * @param directory destination directory for the synthetic archive
+     * @param getterField field returned by {@code getGameVersion()}, or {@code null} to omit the method
+     * @param numberField field read by {@code getVersionNumber()}, or {@code null} to omit the method
+     * @param assignments instructions that initialize the version fields before the final return
+     * @return path to the generated archive
+     * @throws IOException if the archive cannot be written
+     */
+    static Path createVersionLayout(Path directory, String getterField, String numberField,
+            Consumer<MethodVisitor> assignments) throws IOException {
+        ClassWriter writer = createCoreWriter(8);
+        addGameVersionField(writer, "gameVersion");
+        addGameVersionField(writer, "breakModGameVersion");
+        addGameVersionField(writer, "release");
+        MethodVisitor init = writer.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
+        init.visitCode();
+        assignments.accept(init);
+        init.visitInsn(Opcodes.RETURN);
+        init.visitMaxs(0, 0);
+        init.visitEnd();
+        if (getterField != null) {
+            addVersionGetter(writer, "getGameVersion", getterField, false);
+        }
+        if (numberField != null) {
+            addVersionGetter(writer, "getVersionNumber", numberField, true);
+        }
+        writer.visitEnd();
+        return writeArchive(directory, writer.toByteArray(), "abcdef1234");
+    }
+
+    private static void addVersionGetter(ClassWriter writer, String name, String field, boolean asString) {
+        String descriptor = asString ? "()Ljava/lang/String;" : "()Lzombie/core/GameVersion;";
+        MethodVisitor getter = writer.visitMethod(Opcodes.ACC_PUBLIC, name, descriptor, null, null);
+        getter.visitCode();
+        getter.visitFieldInsn(Opcodes.GETSTATIC, "zombie/core/Core", field, "Lzombie/core/GameVersion;");
+        if (asString) {
+            getter.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "zombie/core/GameVersion", "toString",
+                    "()Ljava/lang/String;", false);
+        }
+        getter.visitInsn(Opcodes.ARETURN);
+        getter.visitMaxs(0, 0);
+        getter.visitEnd();
+    }
+
     private static byte[] createCoreClass(int major, int minor, String suffix, int patch) {
         ClassWriter writer = createCoreWriter(patch);
         addGameVersionField(writer, "gameVersion");
@@ -145,44 +192,8 @@ final class VersionJarFixture {
 
         MethodVisitor classInitializer = writer.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
         classInitializer.visitCode();
-        classInitializer.visitTypeInsn(Opcodes.NEW, "zombie/core/GameVersion");
-        classInitializer.visitInsn(Opcodes.DUP);
-        classInitializer.visitLdcInsn(major);
-        classInitializer.visitLdcInsn(minor);
-        classInitializer.visitLdcInsn(patch);
-        classInitializer.visitLdcInsn(suffix);
-        classInitializer.visitMethodInsn(
-                Opcodes.INVOKESPECIAL,
-                "zombie/core/GameVersion",
-                "<init>",
-                "(IIILjava/lang/String;)V",
-                false
-        );
-        classInitializer.visitFieldInsn(
-                Opcodes.PUTSTATIC,
-                "zombie/core/Core",
-                "gameVersion",
-                "Lzombie/core/GameVersion;"
-        );
-        classInitializer.visitTypeInsn(Opcodes.NEW, "zombie/core/GameVersion");
-        classInitializer.visitInsn(Opcodes.DUP);
-        classInitializer.visitLdcInsn(major);
-        classInitializer.visitLdcInsn(0);
-        classInitializer.visitLdcInsn(0);
-        classInitializer.visitLdcInsn("");
-        classInitializer.visitMethodInsn(
-                Opcodes.INVOKESPECIAL,
-                "zombie/core/GameVersion",
-                "<init>",
-                "(IIILjava/lang/String;)V",
-                false
-        );
-        classInitializer.visitFieldInsn(
-                Opcodes.PUTSTATIC,
-                "zombie/core/Core",
-                "breakModGameVersion",
-                "Lzombie/core/GameVersion;"
-        );
+        assignVersion(classInitializer, "gameVersion", major, minor, patch, suffix);
+        assignVersion(classInitializer, "breakModGameVersion", major, 0, 0, "");
         classInitializer.visitInsn(Opcodes.RETURN);
         classInitializer.visitMaxs(0, 0);
         classInitializer.visitEnd();
@@ -191,6 +202,28 @@ final class VersionJarFixture {
 
         writer.visitEnd();
         return writer.toByteArray();
+    }
+
+    /**
+     * Emits a direct assignment using the four-argument game version constructor.
+     *
+     * @param init visitor for the static initializer
+     * @param field static version field to populate
+     * @param major game build number
+     * @param minor release number within the build
+     * @param patch patch number passed to the constructor
+     * @param suffix qualifier appended to the minor component in the raw version
+     */
+    static void assignVersion(MethodVisitor init, String field, int major, int minor, int patch, String suffix) {
+        init.visitTypeInsn(Opcodes.NEW, "zombie/core/GameVersion");
+        init.visitInsn(Opcodes.DUP);
+        init.visitLdcInsn(major);
+        init.visitLdcInsn(minor);
+        init.visitLdcInsn(patch);
+        init.visitLdcInsn(suffix);
+        init.visitMethodInsn(Opcodes.INVOKESPECIAL, "zombie/core/GameVersion", "<init>", "(IIILjava/lang/String;)V",
+                false);
+        init.visitFieldInsn(Opcodes.PUTSTATIC, "zombie/core/Core", field, "Lzombie/core/GameVersion;");
     }
 
     private static ClassWriter createCoreWriter(int buildVersion) {

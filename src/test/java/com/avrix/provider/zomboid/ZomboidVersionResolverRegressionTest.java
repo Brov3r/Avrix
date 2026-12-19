@@ -8,6 +8,8 @@ import com.avrix.provider.GameVersionInfo;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.objectweb.asm.Label;
+import org.objectweb.asm.Opcodes;
 import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayInputStream;
@@ -25,6 +27,8 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 
+import static com.avrix.provider.zomboid.VersionJarFixture.assignVersion;
+import static com.avrix.provider.zomboid.VersionJarFixture.createVersionLayout;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -35,6 +39,93 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ZomboidVersionResolverRegressionTest {
     @TempDir
     private Path directory;
+
+    @Test
+    void shouldIgnoreCompatibilityVersionWrittenFirstWithoutGetters() throws Exception {
+        Path archive = createVersionLayout(directory, null, null, init -> {
+            assignVersion(init, "breakModGameVersion", 42, 0, 0, "");
+            assignVersion(init, "gameVersion", 42, 23, 3, "");
+        });
+        assertThat(new ZomboidVersionResolver().resolve(archive).normalized()).isEqualTo("42.23.3");
+    }
+
+    @Test
+    void shouldFollowRenamedFieldReadByGameAccessors() throws Exception {
+        Path archive = createVersionLayout(directory, "release", "release", init -> {
+            assignVersion(init, "gameVersion", 42, 21, 0, "");
+            assignVersion(init, "release", 43, 2, 1, "+test");
+            assignVersion(init, "breakModGameVersion", 43, 0, 0, "");
+        });
+        GameVersionInfo version = new ZomboidVersionResolver().resolve(archive);
+        assertThat(version.normalized()).isEqualTo("43.2.1");
+        assertThat(version.raw()).isEqualTo("43.2+test.1 abcdef1234");
+    }
+
+    @Test
+    void shouldReadLiteralParseCallWithoutExecutingGameCode() throws Exception {
+        Path archive = createVersionLayout(directory, null, "release", init -> {
+            init.visitLdcInsn("43.1.5-beta");
+            init.visitMethodInsn(Opcodes.INVOKESTATIC, "zombie/core/GameVersion", "parse",
+                    "(Ljava/lang/String;)Lzombie/core/GameVersion;", false);
+            init.visitFieldInsn(Opcodes.PUTSTATIC, "zombie/core/Core", "release", "Lzombie/core/GameVersion;");
+        });
+        GameVersionInfo version = new ZomboidVersionResolver().resolve(archive);
+        assertThat(version.normalized()).isEqualTo("43.1.5");
+        assertThat(version.suffix()).isEqualTo("-beta");
+    }
+
+    @Test
+    void shouldWarnAndDiscardPatchAndRevisionWhenAccessorsDisagree() throws Exception {
+        Path archive = createVersionLayout(directory, "gameVersion", "release", init -> {
+            assignVersion(init, "gameVersion", 42, 22, 1, "");
+            assignVersion(init, "release", 42, 23, 0, "");
+        });
+        Resolution result = resolveWithWarnings(() -> new ZomboidVersionResolver().resolve(archive));
+        assertThat(result.version()).isEqualTo(GameVersionInfo.fallback());
+        assertThat(result.warnings()).singleElement().satisfies(event ->
+                assertThat(event.getFormattedMessage()).contains("Core", "0.0.0"));
+    }
+
+    @Test
+    void shouldRejectMultipleAssignmentsToVersionField() throws Exception {
+        Path archive = createVersionLayout(directory, "release", null, init -> {
+            assignVersion(init, "release", 42, 23, 1, "");
+            assignVersion(init, "release", 42, 23, 2, "");
+        });
+        assertThat(new ZomboidVersionResolver().resolve(archive)).isEqualTo(GameVersionInfo.fallback());
+    }
+
+    @Test
+    void shouldRejectAConditionalVersionLiteral() throws Exception {
+        Path archive = createVersionLayout(directory, "release", null, init -> {
+            Label alternative = new Label();
+            Label parse = new Label();
+            init.visitLdcInsn("unstable");
+            init.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Boolean", "getBoolean", "(Ljava/lang/String;)Z",
+                    false);
+            init.visitJumpInsn(Opcodes.IFEQ, alternative);
+            init.visitLdcInsn("43.0.1");
+            init.visitJumpInsn(Opcodes.GOTO, parse);
+            init.visitLabel(alternative);
+            init.visitLdcInsn("42.23.0");
+            init.visitLabel(parse);
+            init.visitMethodInsn(Opcodes.INVOKESTATIC, "zombie/core/GameVersion", "parse",
+                    "(Ljava/lang/String;)Lzombie/core/GameVersion;", false);
+            init.visitFieldInsn(Opcodes.PUTSTATIC, "zombie/core/Core", "release", "Lzombie/core/GameVersion;");
+        });
+        assertThat(new ZomboidVersionResolver().resolve(archive)).isEqualTo(GameVersionInfo.fallback());
+    }
+
+    @Test
+    void shouldNeverSubstituteCompatibilityVersionForAnUnknownInitializer() throws Exception {
+        Path archive = createVersionLayout(directory, "release", null, init -> {
+            init.visitMethodInsn(Opcodes.INVOKESTATIC, "zombie/core/Core", "computeVersion",
+                    "()Lzombie/core/GameVersion;", false);
+            init.visitFieldInsn(Opcodes.PUTSTATIC, "zombie/core/Core", "release", "Lzombie/core/GameVersion;");
+            assignVersion(init, "breakModGameVersion", 42, 0, 1, "");
+        });
+        assertThat(new ZomboidVersionResolver().resolve(archive)).isEqualTo(GameVersionInfo.fallback());
+    }
 
     @Test
     void shouldKeepGameVersionAndReportCorruptedGitRevisionBytecode() throws Exception {
