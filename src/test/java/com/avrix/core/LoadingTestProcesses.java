@@ -47,12 +47,12 @@ public final class LoadingTestProcesses {
         return run(command, directory);
     }
 
-    static String runTool(Path executable, List<String> arguments, Path directory)
+    static void runTool(Path executable, List<String> arguments, Path directory)
             throws IOException, InterruptedException {
         List<String> command = new ArrayList<>();
         command.add(executable.toString());
         command.addAll(arguments);
-        return run(command, directory);
+        run(command, directory);
     }
 
     private static String run(List<String> command, Path directory) throws IOException, InterruptedException {

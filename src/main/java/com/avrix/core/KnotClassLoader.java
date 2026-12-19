@@ -330,7 +330,7 @@ public class KnotClassLoader extends URLClassLoader {
 
     private void verifyPendingClasslessUrls() {
         for (IndexedClassResource pending : pendingClasslessUrls) {
-            if (!isClasslessJar(pending.url(), null)) {
+            if (!isClasslessJar(pending.url())) {
                 firstNonIndexedUrlPosition = pending.urlPosition();
                 break;
             }
@@ -745,14 +745,11 @@ public class KnotClassLoader extends URLClassLoader {
         }
     }
 
-    private static boolean isClasslessJar(URL url, Collection<String> classEntries) {
+    private static boolean isClasslessJar(URL url) {
         if (!"file".equalsIgnoreCase(url.getProtocol())) {
             return false;
         }
         try {
-            if (classEntries != null && !classEntries.isEmpty()) {
-                return false;
-            }
             Path path = Paths.get(url.toURI());
             if (!Files.isRegularFile(path)) {
                 return false;
@@ -1096,15 +1093,6 @@ public class KnotClassLoader extends URLClassLoader {
             LOGGER.error("Error occurred while transforming class: [{}]", className, t);
             return null;
         }
-    }
-
-    /**
-     * Defines the Java package of the class if it has not been defined yet.
-     *
-     * @param className binary name of the target class
-     */
-    private void definePackageIfNecessary(String className) {
-        definePackageIfNecessary(className, null, null);
     }
 
     private void definePackageIfNecessary(String className, Manifest manifest, URL source) {

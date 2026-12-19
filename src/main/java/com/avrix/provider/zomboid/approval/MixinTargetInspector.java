@@ -68,7 +68,7 @@ public final class MixinTargetInspector {
                         issues.add("Mixin class exceeds inspection byte limit: " + mixin);
                         continue;
                     }
-                    collectTargets(mixin, bytes, targets);
+                    collectTargets(bytes, targets);
                 } catch (IOException | RuntimeException e) {
                     issues.add("Cannot read mixin class " + mixin + ": " + message(e));
                 }
@@ -80,7 +80,7 @@ public final class MixinTargetInspector {
         }
     }
 
-    private static void collectTargets(String mixin, byte[] classBytes, Set<String> targets) {
+    private static void collectTargets(byte[] classBytes, Set<String> targets) {
         MixinIntrospector.Result result = MixinIntrospector.scan(classBytes);
         if (!result.mixin()) {
             throw new IllegalArgumentException("Class is not annotated with @Mixin");

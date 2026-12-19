@@ -59,7 +59,7 @@ class PluginArchiveSnapshotTest {
     @DisplayName("Should fail a trusted archive changed during the first evaluation")
     void shouldRejectTrustedArchiveChangedDuringFirstEvaluation() throws Exception {
         Path pluginsDirectory = tempRoot.resolve("plugins");
-        Path archive = writePluginJar(pluginsDirectory.resolve("trusted-snapshot.jar"),
+        writePluginJar(pluginsDirectory.resolve("trusted-snapshot.jar"),
                 "trusted-snapshot", "mixins: [regression.SnapshotMixin]");
         LoaderConfig config = config(pluginsDirectory);
         List<String> hashes = new ArrayList<>();

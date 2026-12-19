@@ -152,7 +152,7 @@ final class ZomboidApprovalStore {
         ));
     }
 
-    private boolean saveApprovals() {
+    private void saveApprovals() {
         long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WRITE_LOCK_TIMEOUT_MILLIS);
         // File locks overlap rather than wait inside one JVM, so serialize local writers before locking on disk.
         if (!acquireLocalWriteLock(deadlineNanos)) {
@@ -160,11 +160,11 @@ final class ZomboidApprovalStore {
                     "Timed out waiting to save plugin approval store [{}]; decisions remain session-only",
                     approvalsFile
             );
-            return false;
+            return;
         }
         try {
             if (!prepareStorage()) {
-                return false;
+                return;
             }
             Path lockFile = approvalsFile.resolveSibling("plugin-approvals.lock");
             try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -174,7 +174,7 @@ final class ZomboidApprovalStore {
                             "Timed out waiting for plugin approval store lock [{}]; decisions remain session-only",
                             approvalsFile
                     );
-                    return false;
+                    return;
                 }
                 Map<String, StoredDecision> merged = readApprovals();
                 merged.putAll(unsavedDecisions);
@@ -196,14 +196,12 @@ final class ZomboidApprovalStore {
                 approvals.putAll(merged);
                 unsavedDecisions.clear();
                 logger.info("Saved {} plugin approval decision(s) to [{}]", approvals.size(), approvalsFile);
-                return true;
             } catch (IOException e) {
                 logger.warn(
                         "Failed to save plugin approval store [{}]; decisions remain session-only",
                         approvalsFile,
                         e
                 );
-                return false;
             }
         } finally {
             STORE_WRITE_LOCK.unlock();

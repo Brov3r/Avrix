@@ -728,7 +728,7 @@ class PluginManagerSideLifecycleTest {
         return manager;
     }
 
-    private Path writePluginJar(String id, String body, Class<?>... classes) throws IOException {
+    private void writePluginJar(String id, String body, Class<?>... classes) throws IOException {
         Files.createDirectories(pluginsDirectory);
         Path jarPath = pluginsDirectory.resolve(id + ".jar");
         String metadata = """
@@ -745,7 +745,6 @@ class PluginManagerSideLifecycleTest {
             jar.write(metadata.getBytes(StandardCharsets.UTF_8));
             jar.closeEntry();
         }
-        return jarPath;
     }
 
     private Path writeClassJar(String name, Class<?>... classes) throws IOException {

@@ -642,7 +642,7 @@ class ZomboidModPluginSourceTest {
         Files.writeString(mods.resolve("default.txt"), text.toString());
     }
 
-    private static Path writeMod(
+    private static void writeMod(
             Path modsRoot,
             String folder,
             String id,
@@ -662,11 +662,9 @@ class ZomboidModPluginSourceTest {
             Files.createDirectories(jarPath.getParent());
             Files.createFile(jarPath);
         }
-
-        return version;
     }
 
-    private static Path writeVersionMod(
+    private static void writeVersionMod(
             Path modRoot,
             String versionDirectory,
             String id,
@@ -686,7 +684,5 @@ class ZomboidModPluginSourceTest {
             Files.createDirectories(jarPath.getParent());
             Files.createFile(jarPath);
         }
-
-        return version;
     }
 }
