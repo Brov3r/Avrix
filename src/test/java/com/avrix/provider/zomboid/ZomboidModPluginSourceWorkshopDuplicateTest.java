@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.avrix.api.PluginArchive;
 import com.avrix.core.Environment;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -26,8 +27,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Isolated("One test temporarily attaches a log appender to the plugin source logger")
 class ZomboidModPluginSourceWorkshopDuplicateTest {
 
-    @TempDir
-    Path tempDir;
+    private Path tempDir;
+
+    @BeforeEach
+    void setUp(@TempDir Path directory) {
+        tempDir = directory;
+    }
 
     /**
      * Verifies a server profile WorkshopItems match filters a broken duplicate before jar validation.

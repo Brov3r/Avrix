@@ -303,7 +303,7 @@ class CompositeClassProviderTest {
         createJar(localJar, Map.of(resource, localBytes));
 
         try (var parent = new URLClassLoader(new URL[]{parentJar.toUri().toURL()}, PARENT);
-             var loader = new KnotClassLoader(new URL[]{localJar.toUri().toURL()}, parent)) {
+                var loader = new KnotClassLoader(new URL[]{localJar.toUri().toURL()}, parent)) {
             var provider = new CompositeClassProvider(loader);
 
             assertThat(provider.getClass(name)).isEqualTo(parentBytes);
@@ -335,7 +335,7 @@ class CompositeClassProviderTest {
         createJar(localJar, Map.of(resource, localBytes));
 
         try (var parent = new URLClassLoader(new URL[]{parentJar.toUri().toURL()}, PARENT);
-             var loader = new KnotClassLoader(new URL[]{localJar.toUri().toURL()}, parent)) {
+                var loader = new KnotClassLoader(new URL[]{localJar.toUri().toURL()}, parent)) {
             var provider = new CompositeClassProvider(loader);
 
             assertThat(provider.getClass(name)).isEqualTo(localBytes);

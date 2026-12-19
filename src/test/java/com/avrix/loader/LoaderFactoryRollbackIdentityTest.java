@@ -106,9 +106,8 @@ class LoaderFactoryRollbackIdentityTest {
             boolean fatalClose = args.length > 2 && "fatal-close".equals(args[2]);
             ServiceManager.clear();
             TestGameProvider.reset();
-            RollbackGameProvider.replaceRegistrations = !fatalClose;
             Error fatalFailure = fatalClose ? new InternalError("simulated fatal close failure") : null;
-            RollbackGameProvider.closeFailure = fatalFailure;
+            RollbackGameProvider.configure(!fatalClose, fatalFailure);
             ClassLoader previousContextClassLoader = Thread.currentThread().getContextClassLoader();
 
             LoaderConfig config = new LoaderConfig(
@@ -134,7 +133,8 @@ class LoaderFactoryRollbackIdentityTest {
                 result.setProperty("exceptionMessage", String.valueOf(throwable.getMessage()));
             }
 
-            result.setProperty("fatalObjectPreserved", Boolean.toString(fatalFailure != null && caught == fatalFailure));
+            result.setProperty("fatalObjectPreserved",
+                    Boolean.toString(fatalFailure != null && caught == fatalFailure));
             result.setProperty("registeredTypes", String.join(",", ServiceManager.getRegisteredTypes().stream()
                     .map(Class::getName)
                     .sorted()

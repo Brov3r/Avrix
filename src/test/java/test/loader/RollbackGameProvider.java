@@ -19,12 +19,23 @@ public final class RollbackGameProvider extends TestGameProvider {
     /**
      * Whether initialization replaces loader-owned registrations before failing.
      */
-    public static volatile boolean replaceRegistrations = true;
+    private static volatile boolean replaceRegistrations = true;
 
     /**
      * Fatal error thrown by the next close invocation, or {@code null} to close normally.
      */
-    public static volatile Error closeFailure;
+    private static volatile Error closeFailure;
+
+    /**
+     * Configures the rollback scenario before the loader discovers the test provider.
+     *
+     * @param replace whether initialization should replace the registered services
+     * @param failure error to throw on close, or {@code null} for normal shutdown
+     */
+    public static void configure(boolean replace, Error failure) {
+        replaceRegistrations = replace;
+        closeFailure = failure;
+    }
 
     /**
      * Creates the provider for service discovery.

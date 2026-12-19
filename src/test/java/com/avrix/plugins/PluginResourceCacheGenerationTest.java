@@ -155,7 +155,8 @@ class PluginResourceCacheGenerationTest {
     }
 
     @Test
-    void shouldNeverReturnEarlierPayloadWhenTimestampRepeatsAfterObservedChange(@TempDir Path tempDir) throws IOException {
+    void shouldNeverReturnEarlierPayloadWhenTimestampRepeatsAfterObservedChange(@TempDir Path tempDir)
+            throws IOException {
         Path archive = tempDir.resolve("generations.jar");
         FileTime firstModified = FileTime.fromMillis(FIXED_MODIFIED_MILLIS);
         FileTime secondModified = FileTime.fromMillis(FIXED_MODIFIED_MILLIS + 10_000L);

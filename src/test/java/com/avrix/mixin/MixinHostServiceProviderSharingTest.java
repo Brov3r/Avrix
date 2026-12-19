@@ -27,11 +27,8 @@ class MixinHostServiceProviderSharingTest {
     private static final String SHARED_MIXIN = "avrixverify.sharedprovider.SharedMixin";
     private static final String SHARED_TARGET = "avrixverify.sharedtarget.ValidTarget";
 
-    @TempDir
-    Path tempDir;
-
     @Test
-    void shouldReadMixinBytecodeOnceAcrossPreflightAndHostProvider() throws Exception {
+    void shouldReadMixinBytecodeOnceAcrossPreflightAndHostProvider(@TempDir Path tempDir) throws Exception {
         Path mixinDir = writeClass(
                 tempDir.resolve("shared-mixin"),
                 SHARED_MIXIN,
@@ -60,7 +57,7 @@ class MixinHostServiceProviderSharingTest {
     }
 
     @Test
-    void shouldKeepServiceProviderDynamicAcrossLoaderAndUrlChanges() throws Exception {
+    void shouldKeepServiceProviderDynamicAcrossLoaderAndUrlChanges(@TempDir Path tempDir) throws Exception {
         String name = "avrixverify.dynamic.SharedClass";
         String lateName = "avrixverify.dynamic.LateClass";
         Path firstDir = writeClass(tempDir.resolve("loader-one"), name, classWithMarker(name, "first"));
@@ -69,8 +66,8 @@ class MixinHostServiceProviderSharingTest {
         KnotClassLoader previous = MixinHostService.classLoader();
         try (CountingKnotClassLoader firstLoader = new CountingKnotClassLoader(
                 new URL[]{firstDir.toUri().toURL()}, getClass().getClassLoader());
-             CountingKnotClassLoader secondLoader = new CountingKnotClassLoader(
-                     new URL[]{secondDir.toUri().toURL()}, getClass().getClassLoader())) {
+                CountingKnotClassLoader secondLoader = new CountingKnotClassLoader(
+                        new URL[]{secondDir.toUri().toURL()}, getClass().getClassLoader())) {
             MixinHostService service = new MixinHostService();
             IClassBytecodeProvider serviceProvider = service.getBytecodeProvider();
             assertThat(serviceProvider).isNotNull().isInstanceOf(CompositeClassProvider.class);
@@ -109,7 +106,7 @@ class MixinHostServiceProviderSharingTest {
     }
 
     @Test
-    void shouldNormalizeInternalNamesInHostClassTracker() throws Exception {
+    void shouldNormalizeInternalNamesInHostClassTracker(@TempDir Path tempDir) throws Exception {
         String name = "avrixverify.tracker.NormalizedClass";
         String internalName = name.replace('.', '/');
         Path trackerDir = writeClass(tempDir.resolve("tracker"), name, classWithMarker(name, "loaded"));

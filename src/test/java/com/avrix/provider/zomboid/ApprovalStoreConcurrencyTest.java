@@ -377,13 +377,14 @@ public class ApprovalStoreConcurrencyTest {
          * Acquires the shared OS store lock, signals readiness, and holds it until the parent releases it.
          *
          * @param args store directory
+         * @throws IllegalStateException if the lock is invalid or the parent misses the release deadline
          * @throws Exception if locking or coordination fails
          */
         public static void main(String[] args) throws Exception {
             Path root = Path.of(args[0]);
             try (FileChannel channel = FileChannel.open(root.resolve("plugin-approvals.lock"),
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-                 FileLock lock = channel.lock()) {
+                    FileLock lock = channel.lock()) {
                 if (!lock.isValid()) {
                     throw new IllegalStateException("Failed to acquire the shared OS store lock");
                 }

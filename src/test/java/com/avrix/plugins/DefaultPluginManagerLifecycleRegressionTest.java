@@ -86,7 +86,7 @@ class DefaultPluginManagerLifecycleRegressionTest {
         };
         try (var state = new PluginManagerRegressionFixtures.Session(root, true,
                 new KnotClassLoader(new URL[0], getClass().getClassLoader()), registrar);
-             var executor = PluginManagerRegressionFixtures.executor(1)) {
+                var executor = PluginManagerRegressionFixtures.executor(1)) {
             Path alpha = reentrantJar(state.directory.resolve("alpha.jar"), "alpha");
             Metadata meta = metadata("alpha", "1.0.0").entrypoint(ReentrantPlugin.class.getName()).build();
             jar(state.directory.resolve("beta.jar"), "beta", "1.0.0", "mixins: [example.Beta]\n", Map.of());
