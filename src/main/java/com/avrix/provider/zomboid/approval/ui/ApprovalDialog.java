@@ -67,7 +67,7 @@ public final class ApprovalDialog {
         ApprovalMessages messages = new ApprovalMessages();
         ApprovalTableModel model = new ApprovalTableModel(entries, messages);
         AtomicReference<ZomboidApprovalResponse> result =
-                new AtomicReference<>(new ZomboidApprovalResponse(false, List.of()));
+                new AtomicReference<>(ZomboidApprovalResponse.empty());
 
         JDialog dialog = new JDialog((Frame) null, messages.get(ApprovalMessage.WINDOW_TITLE), true);
         dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
@@ -81,7 +81,7 @@ public final class ApprovalDialog {
              */
             @Override
             public void windowClosing(WindowEvent event) {
-                result.set(new ZomboidApprovalResponse(false, List.of()));
+                result.set(ZomboidApprovalResponse.empty());
                 dialog.dispose();
             }
         });
@@ -232,7 +232,7 @@ public final class ApprovalDialog {
             rowHeader.repaint();
         });
         cancel.addActionListener(event -> {
-            result.set(new ZomboidApprovalResponse(false, List.of()));
+            result.set(ZomboidApprovalResponse.empty());
             dialog.dispose();
         });
         apply.addActionListener(event -> {

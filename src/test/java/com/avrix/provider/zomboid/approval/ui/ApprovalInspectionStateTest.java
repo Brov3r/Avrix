@@ -58,7 +58,7 @@ class ApprovalInspectionStateTest {
                 table.get().updateRowHeights();
                 var text = contents(table.get().detailPanel(0));
                 assertThat(text).contains(messages.get(ApprovalMessage.DETAIL_INSPECTION_LOADING),
-                        ApprovalInspectionText.get(messages, "detail.section.targets.pending"));
+                        messages.get(ApprovalMessage.DETAIL_SECTION_TARGETS_PENDING));
                 assertThat(text).doesNotContain(messages.get(ApprovalMessage.DETAIL_TARGETS_EMPTY),
                         messages.format(ApprovalMessage.DETAIL_SECTION_TARGETS, 0),
                         messages.get(ApprovalMessage.DETAIL_SECTION_NOTES));
@@ -112,13 +112,13 @@ class ApprovalInspectionStateTest {
             var table = new ApprovalTable(model, messages);
             try {
                 var english = contents(table.detailPanel(0));
-                assertThat(english).contains(ApprovalInspectionText.get(messages, "detail.targets.unavailable"));
+                assertThat(english).contains(messages.get(ApprovalMessage.DETAIL_TARGETS_UNAVAILABLE));
                 assertThat(english).doesNotContain(messages.get(ApprovalMessage.DETAIL_TARGETS_EMPTY),
                         messages.format(ApprovalMessage.DETAIL_SECTION_TARGETS, 0));
                 messages.setLanguage(ApprovalLanguages.detect(Locale.of("ru")));
                 table.languageChanged();
                 var russian = contents(table.detailPanel(0));
-                assertThat(russian).contains(ApprovalInspectionText.get(messages, "detail.targets.unavailable"));
+                assertThat(russian).contains(messages.get(ApprovalMessage.DETAIL_TARGETS_UNAVAILABLE));
                 assertThat(String.join(" ", russian)).contains("Не удалось прочитать архив плагина:")
                         .doesNotContain("Cannot read plugin archive:");
             } finally {

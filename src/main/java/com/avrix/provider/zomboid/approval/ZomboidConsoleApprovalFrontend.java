@@ -105,7 +105,7 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
     @Override
     public ZomboidApprovalResponse request(List<ZomboidApprovalEntry> pending) {
         if (pending == null || pending.isEmpty()) {
-            return new ZomboidApprovalResponse(false, List.of());
+            return ZomboidApprovalResponse.empty();
         }
 
         List<ZomboidApprovalDecision> decisions = new ArrayList<>(pending.size());
@@ -132,13 +132,13 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
                     if (answer == null) {
                         out.println();
                         out.println("No approval input; all pending plugins will be denied.");
-                        return new ZomboidApprovalResponse(false, List.of());
+                        return ZomboidApprovalResponse.empty();
                     }
 
                     String normalized = answer.trim().toLowerCase(Locale.ROOT);
                     if ("q".equals(normalized) || "quit".equals(normalized) || "cancel".equals(normalized)) {
                         out.println("Approval cancelled; all pending plugins will be denied.");
-                        return new ZomboidApprovalResponse(false, List.of());
+                        return ZomboidApprovalResponse.empty();
                     }
                     if ("a".equals(normalized) || "all".equals(normalized)
                             || "allow-all".equals(normalized) || "allowall".equals(normalized)) {
@@ -164,7 +164,7 @@ public final class ZomboidConsoleApprovalFrontend implements ZomboidApprovalFron
             return new ZomboidApprovalResponse(persist, decisions);
         } catch (IOException e) {
             out.println("Failed to read approval input; all pending plugins will be denied.");
-            return new ZomboidApprovalResponse(false, List.of());
+            return ZomboidApprovalResponse.empty();
         } finally {
             input.endRequest();
         }

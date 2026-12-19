@@ -9,6 +9,7 @@ import java.util.List;
  * @param decisions allow or deny entries, one per pending archive hash
  */
 public record ZomboidApprovalResponse(boolean persist, List<ZomboidApprovalDecision> decisions) {
+    private static final ZomboidApprovalResponse EMPTY = new ZomboidApprovalResponse(false, List.of());
 
     /**
      * Creates a response with an immutable decision list.
@@ -19,5 +20,14 @@ public record ZomboidApprovalResponse(boolean persist, List<ZomboidApprovalDecis
      */
     public ZomboidApprovalResponse {
         decisions = decisions == null ? List.of() : List.copyOf(decisions);
+    }
+
+    /**
+     * Returns the response used when no approval decisions were made.
+     *
+     * @return an immutable response with no decisions and persistence disabled
+     */
+    public static ZomboidApprovalResponse empty() {
+        return EMPTY;
     }
 }

@@ -2,6 +2,7 @@ package com.avrix.provider.zomboid.approval.ui;
 
 import com.avrix.provider.zomboid.approval.ApprovalMessage;
 import com.avrix.provider.zomboid.approval.ApprovalMessages;
+import com.avrix.utils.DisplayText;
 
 import javax.swing.JLabel;
 import java.awt.FontMetrics;
@@ -34,6 +35,54 @@ final class ApprovalFormatting {
         return epochMillis <= 0L
                 ? messages.get(ApprovalMessage.DATE_UNKNOWN)
                 : DATE_FORMAT.format(Instant.ofEpochMilli(epochMillis));
+    }
+
+    /**
+     * Localizes known inspector diagnostics and preserves unknown details as single-line text.
+     *
+     * @param issue    diagnostic from the inspector
+     * @param messages active translations
+     * @return text suitable for the inspection notes section
+     */
+    static String inspectionNote(String issue, ApprovalMessages messages) {
+        String text = DisplayText.sanitizeSingleLine(issue);
+        String missing = "Mixin class not found: ";
+        String oversized = "Mixin class exceeds inspection byte limit: ";
+        String archive = "Cannot read plugin archive: ";
+        String inspection = "Cannot inspect archive: ";
+        String mixin = "Cannot read mixin class ";
+        if (text.startsWith(missing)) {
+            return messages.format(ApprovalMessage.INSPECTION_MIXIN_MISSING, text.substring(missing.length()));
+        }
+        if (text.startsWith(oversized)) {
+            return messages.format(ApprovalMessage.INSPECTION_MIXIN_OVERSIZED, text.substring(oversized.length()));
+        }
+        if (text.startsWith(archive)) {
+            return messages.format(ApprovalMessage.INSPECTION_ARCHIVE_UNREADABLE,
+                    inspectionReason(text.substring(archive.length()), messages));
+        }
+        if (text.startsWith(inspection)) {
+            return messages.format(ApprovalMessage.INSPECTION_FAILED,
+                    inspectionReason(text.substring(inspection.length()), messages));
+        }
+        if (text.startsWith(mixin)) {
+            int separator = text.indexOf(": ", mixin.length());
+            if (separator >= 0) {
+                return messages.format(ApprovalMessage.INSPECTION_MIXIN_UNREADABLE,
+                        text.substring(mixin.length(), separator),
+                        inspectionReason(text.substring(separator + 2), messages));
+            }
+        }
+        return text;
+    }
+
+    private static String inspectionReason(String text, ApprovalMessages messages) {
+        return switch (text) {
+            case "Class is not annotated with @Mixin" -> messages.get(ApprovalMessage.INSPECTION_REASON_NOT_MIXIN);
+            case "Mixin declares no target classes" -> messages.get(ApprovalMessage.INSPECTION_REASON_NO_TARGETS);
+            case "Class file could not be parsed" -> messages.get(ApprovalMessage.INSPECTION_REASON_INVALID_CLASS);
+            default -> text;
+        };
     }
 
     /**

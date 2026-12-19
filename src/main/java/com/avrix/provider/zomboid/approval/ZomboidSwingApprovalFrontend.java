@@ -89,13 +89,13 @@ public final class ZomboidSwingApprovalFrontend implements ZomboidApprovalFronte
     @Override
     public ZomboidApprovalResponse request(List<ZomboidApprovalEntry> pending) throws IOException {
         if (pending == null || pending.isEmpty()) {
-            return new ZomboidApprovalResponse(false, List.of());
+            return ZomboidApprovalResponse.empty();
         }
 
         String classpath = locateClasspath();
         if (classpath == null) {
             LOGGER.warn("Cannot locate the Avrix JAR for the approval window; pending plugins will be skipped");
-            return new ZomboidApprovalResponse(false, List.of());
+            return ZomboidApprovalResponse.empty();
         }
 
         ProcessBuilder builder = new ProcessBuilder(
@@ -173,7 +173,7 @@ public final class ZomboidSwingApprovalFrontend implements ZomboidApprovalFronte
                         "Approval window timed out after {} second(s); pending plugins will be skipped",
                         timeoutSeconds
                 );
-                return new ZomboidApprovalResponse(false, List.of());
+                return ZomboidApprovalResponse.empty();
             }
 
             Throwable writeFailure = requestError.get();
@@ -183,14 +183,14 @@ public final class ZomboidSwingApprovalFrontend implements ZomboidApprovalFronte
                         "Approval window closed before receiving the request; pending plugins will be skipped",
                         writeFailure
                 );
-                return new ZomboidApprovalResponse(false, List.of());
+                return ZomboidApprovalResponse.empty();
             }
 
             int exitCode = process.exitValue();
             if (exitCode != 0) {
                 LOGGER.warn("Approval window exited with code {}; pending plugins will be skipped{}",
                         exitCode, stderrSummary(stderrLines));
-                return new ZomboidApprovalResponse(false, List.of());
+                return ZomboidApprovalResponse.empty();
             }
 
             Throwable readFailure = responseError.get();
@@ -198,25 +198,25 @@ public final class ZomboidSwingApprovalFrontend implements ZomboidApprovalFronte
                 FatalErrors.rethrowIfFatal(readFailure);
                 LOGGER.warn("Approval window returned a malformed response; pending plugins will be skipped{}",
                         stderrSummary(stderrLines), readFailure);
-                return new ZomboidApprovalResponse(false, List.of());
+                return ZomboidApprovalResponse.empty();
             }
 
             ZomboidApprovalResponse response = responseRef.get();
             if (response == null) {
                 LOGGER.warn("Approval window returned no response; pending plugins will be skipped");
-                return new ZomboidApprovalResponse(false, List.of());
+                return ZomboidApprovalResponse.empty();
             }
             if (!isValidResponse(pending, response)) {
                 LOGGER.warn(
                         "Approval window returned decisions outside the pending batch; pending plugins will be skipped"
                 );
-                return new ZomboidApprovalResponse(false, List.of());
+                return ZomboidApprovalResponse.empty();
             }
             return response;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             LOGGER.warn("Interrupted while waiting for plugin approval");
-            return new ZomboidApprovalResponse(false, List.of());
+            return ZomboidApprovalResponse.empty();
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();

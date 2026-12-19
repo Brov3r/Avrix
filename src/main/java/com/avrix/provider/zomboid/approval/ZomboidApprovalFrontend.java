@@ -32,6 +32,6 @@ public interface ZomboidApprovalFrontend {
      * @return deny-only frontend
      */
     static ZomboidApprovalFrontend denyAll() {
-        return pending -> new ZomboidApprovalResponse(false, List.of());
+        return pending -> ZomboidApprovalResponse.empty();
     }
 }

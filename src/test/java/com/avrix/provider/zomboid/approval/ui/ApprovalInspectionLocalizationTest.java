@@ -1,11 +1,13 @@
 package com.avrix.provider.zomboid.approval.ui;
 
 import com.avrix.provider.zomboid.approval.ApprovalLanguages;
+import com.avrix.provider.zomboid.approval.ApprovalMessage;
 import com.avrix.provider.zomboid.approval.ApprovalMessages;
 import org.junit.jupiter.api.Test;
 
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.text.MessageFormat;
 import java.util.List;
 import java.util.Properties;
 
@@ -17,10 +19,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ApprovalInspectionLocalizationTest {
     @Test
     void shouldShipAndFormatEveryInspectionMessageInEveryLanguage() throws Exception {
-        var keys = List.of("detail.section.targets.pending", "detail.targets.unavailable",
-                "inspection.mixin.missing", "inspection.mixin.oversized", "inspection.archive.unreadable",
-                "inspection.failed", "inspection.mixin.unreadable", "inspection.reason.notMixin",
-                "inspection.reason.noTargets", "inspection.reason.invalidClass");
+        var keys = List.of(ApprovalMessage.DETAIL_SECTION_TARGETS_PENDING, ApprovalMessage.DETAIL_TARGETS_UNAVAILABLE,
+                ApprovalMessage.INSPECTION_MIXIN_MISSING, ApprovalMessage.INSPECTION_MIXIN_OVERSIZED,
+                ApprovalMessage.INSPECTION_ARCHIVE_UNREADABLE, ApprovalMessage.INSPECTION_FAILED,
+                ApprovalMessage.INSPECTION_MIXIN_UNREADABLE, ApprovalMessage.INSPECTION_REASON_NOT_MIXIN,
+                ApprovalMessage.INSPECTION_REASON_NO_TARGETS, ApprovalMessage.INSPECTION_REASON_INVALID_CLASS);
         for (var language : ApprovalLanguages.available()) {
             String suffix = "en".equals(language.code()) ? "" : "_" + language.code();
             String resource = "/com/avrix/provider/zomboid/approval/translations/messages" + suffix + ".properties";
@@ -30,36 +33,36 @@ class ApprovalInspectionLocalizationTest {
                 properties.load(new InputStreamReader(input, StandardCharsets.UTF_8));
             }
             var messages = new ApprovalMessages(language);
-            for (String key : keys) {
-                assertThat(properties.getProperty(key)).as("%s / %s", language.code(), key).isNotBlank();
-                assertThat(ApprovalInspectionText.get(messages, key, "example.Mixin", "reason"))
+            Object[] arguments = {"mixin-sentinel", "reason-sentinel"};
+            for (ApprovalMessage message : keys) {
+                String pattern = properties.getProperty(message.key());
+                assertThat(pattern).as("%s / %s", language.code(), message).isNotBlank();
+                assertThat(messages.format(message, arguments)).as("%s / %s", language.code(), message)
+                        .isEqualTo(new MessageFormat(pattern, language.locale()).format(arguments))
                         .doesNotContain("{0}", "{1}");
-                if (key.startsWith("inspection.") && !key.startsWith("inspection.reason.")) {
-                    assertThat(ApprovalInspectionText.get(messages, key, "mixin-sentinel", "reason-sentinel"))
-                            .as("%s / %s must preserve diagnostic arguments", language.code(), key)
-                            .contains("mixin-sentinel");
-                }
-                if ("inspection.mixin.unreadable".equals(key)) {
-                    assertThat(ApprovalInspectionText.get(messages, key, "mixin-sentinel", "reason-sentinel"))
-                            .as(language.code()).contains("reason-sentinel");
-                }
             }
-            assertThat(ApprovalInspectionText.note("Mixin class not found: example.{1}Mixin", messages))
-                    .isEqualTo(ApprovalInspectionText.get(messages, "inspection.mixin.missing", "example.{1}Mixin"));
-            assertThat(ApprovalInspectionText.note(
+            assertThat(ApprovalFormatting.inspectionNote("Mixin class not found: example.{1}Mixin", messages))
+                    .isEqualTo(messages.format(ApprovalMessage.INSPECTION_MIXIN_MISSING, "example.{1}Mixin"))
+                    .contains("example.{1}Mixin");
+            assertThat(ApprovalFormatting.inspectionNote(
                     "Mixin class exceeds inspection byte limit: example.Mixin", messages))
-                    .isEqualTo(ApprovalInspectionText.get(messages, "inspection.mixin.oversized", "example.Mixin"));
-            assertThat(ApprovalInspectionText.note("Cannot read plugin archive: denied", messages))
-                    .isEqualTo(ApprovalInspectionText.get(messages, "inspection.archive.unreadable", "denied"));
-            assertThat(ApprovalInspectionText.note("Cannot inspect archive: custom error", messages))
-                    .isEqualTo(ApprovalInspectionText.get(messages, "inspection.failed", "custom error"));
+                    .isEqualTo(messages.format(ApprovalMessage.INSPECTION_MIXIN_OVERSIZED, "example.Mixin"))
+                    .contains("example.Mixin");
+            assertThat(ApprovalFormatting.inspectionNote("Cannot read plugin archive: denied", messages))
+                    .isEqualTo(messages.format(ApprovalMessage.INSPECTION_ARCHIVE_UNREADABLE, "denied"))
+                    .contains("denied");
+            assertThat(ApprovalFormatting.inspectionNote("Cannot inspect archive: custom error", messages))
+                    .isEqualTo(messages.format(ApprovalMessage.INSPECTION_FAILED, "custom error"))
+                    .contains("custom error");
             for (var reason : List.of(
-                    new Reason("Class is not annotated with @Mixin", "inspection.reason.notMixin"),
-                    new Reason("Mixin declares no target classes", "inspection.reason.noTargets"),
-                    new Reason("Class file could not be parsed", "inspection.reason.invalidClass"))) {
-                assertThat(ApprovalInspectionText.note("Cannot read mixin class example.Mixin: " + reason.text(),
-                        messages)).isEqualTo(ApprovalInspectionText.get(messages, "inspection.mixin.unreadable",
-                                "example.Mixin", ApprovalInspectionText.get(messages, reason.key())));
+                    new Reason("Class is not annotated with @Mixin", ApprovalMessage.INSPECTION_REASON_NOT_MIXIN),
+                    new Reason("Mixin declares no target classes", ApprovalMessage.INSPECTION_REASON_NO_TARGETS),
+                    new Reason("Class file could not be parsed", ApprovalMessage.INSPECTION_REASON_INVALID_CLASS))) {
+                String issue = "Cannot read mixin class example.Mixin: " + reason.text();
+                assertThat(ApprovalFormatting.inspectionNote(issue, messages))
+                        .isEqualTo(messages.format(ApprovalMessage.INSPECTION_MIXIN_UNREADABLE,
+                                "example.Mixin", messages.get(reason.key())))
+                        .contains("example.Mixin", messages.get(reason.key()));
             }
         }
     }
@@ -68,10 +71,10 @@ class ApprovalInspectionLocalizationTest {
     void shouldKeepUnknownInspectorDetailsAsSafeLiteralText() {
         var messages = new ApprovalMessages();
 
-        assertThat(ApprovalInspectionText.note("Custom\u202E\nerror {0}", messages))
+        assertThat(ApprovalFormatting.inspectionNote("Custom\u202E\nerror {0}", messages))
                 .isEqualTo("Custom error {0}");
     }
 
-    private record Reason(String text, String key) {
+    private record Reason(String text, ApprovalMessage key) {
     }
 }

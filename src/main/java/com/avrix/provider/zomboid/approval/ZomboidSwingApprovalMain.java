@@ -51,7 +51,7 @@ public final class ZomboidSwingApprovalMain {
                 }
                 ZomboidApprovalBatch.writeResponse(
                         new BufferedWriter(new OutputStreamWriter(protocol, StandardCharsets.UTF_8)),
-                        new ZomboidApprovalResponse(false, List.of())
+                        ZomboidApprovalResponse.empty()
                 );
                 System.exit(0);
                 return;
@@ -63,7 +63,7 @@ public final class ZomboidSwingApprovalMain {
             }
 
             AtomicReference<ZomboidApprovalResponse> result =
-                    new AtomicReference<>(new ZomboidApprovalResponse(false, List.of()));
+                    new AtomicReference<>(ZomboidApprovalResponse.empty());
             SwingUtilities.invokeAndWait(() -> result.set(ApprovalDialog.show(entries)));
 
             ZomboidApprovalBatch.writeResponse(

@@ -143,7 +143,7 @@ final class ApprovalDetailContent {
         boolean targetsUnknown = loading
                 || inspection.targetClasses().isEmpty() && !inspection.issues().isEmpty();
         String targetHeading = targetsUnknown
-                ? ApprovalInspectionText.get(messages, "detail.section.targets.pending")
+                ? messages.get(ApprovalMessage.DETAIL_SECTION_TARGETS_PENDING)
                 : messages.format(ApprovalMessage.DETAIL_SECTION_TARGETS, inspection.targetClasses().size());
         built.add(new Section(targetHeading, "target", ZomboidApprovalTheme.SECONDARY));
         if (loading) {
@@ -157,7 +157,7 @@ final class ApprovalDetailContent {
             built.add(new TextBlock(
                     List.of(inspection.issues().isEmpty()
                             ? messages.get(ApprovalMessage.DETAIL_TARGETS_EMPTY)
-                            : ApprovalInspectionText.get(messages, "detail.targets.unavailable")),
+                            : messages.get(ApprovalMessage.DETAIL_TARGETS_UNAVAILABLE)),
                     ZomboidApprovalTheme.SMALL_FONT,
                     ZomboidApprovalTheme.MUTED,
                     0
@@ -181,7 +181,7 @@ final class ApprovalDetailContent {
             built.add(new TextBlock(
                     ApprovalFormatting.wrapLines(
                             String.join(" • ", inspection.issues().stream()
-                                    .map(issue -> ApprovalInspectionText.note(issue, messages)).toList()),
+                                    .map(issue -> ApprovalFormatting.inspectionNote(issue, messages)).toList()),
                             smallMetrics,
                             contentWidth
                     ),

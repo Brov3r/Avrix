@@ -189,10 +189,20 @@ public final class ApprovalLanguages {
         return new ApprovalLanguage(code, locale, loadDisplayName(locale, code));
     }
 
+    /**
+     * Loads approval text with the root English bundle as the final fallback.
+     *
+     * @param locale requested translation locale
+     * @return the matching properties bundle or its closest available parent
+     * @throws MissingResourceException if no matching bundle or parent is available
+     */
+    static ResourceBundle loadBundle(Locale locale) {
+        return ResourceBundle.getBundle(BUNDLE_NAME, locale, CONTROL);
+    }
+
     private static String loadDisplayName(Locale locale, String code) {
         try {
-            ResourceBundle bundle = ResourceBundle.getBundle(BUNDLE_NAME, locale, CONTROL);
-            String displayName = bundle.getString(DISPLAY_NAME_KEY);
+            String displayName = loadBundle(locale).getString(DISPLAY_NAME_KEY);
             return displayName == null || displayName.isBlank() ? code.toUpperCase(Locale.ROOT) : displayName;
         } catch (MissingResourceException e) {
             return code.toUpperCase(Locale.ROOT);

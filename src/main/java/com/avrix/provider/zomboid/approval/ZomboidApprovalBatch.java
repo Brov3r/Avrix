@@ -135,9 +135,7 @@ public final class ZomboidApprovalBatch {
      */
     public static void writeResponse(Writer writer, ZomboidApprovalResponse response) throws IOException {
         Objects.requireNonNull(writer, "Writer cannot be null");
-        ZomboidApprovalResponse safeResponse = response == null
-                ? new ZomboidApprovalResponse(false, List.of())
-                : response;
+        ZomboidApprovalResponse safeResponse = response == null ? ZomboidApprovalResponse.empty() : response;
         requireCount(safeResponse.decisions().size());
         writer = new LimitedWriter(writer, ApprovalLimits.MAX_RESPONSE_CHARACTERS);
 

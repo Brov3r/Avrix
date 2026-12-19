@@ -624,7 +624,13 @@ public final class ZomboidEnvironmentDetector {
         return null;
     }
 
-    private static Path findSteamAppsParent(Path launchDirectory) {
+    /**
+     * Locates the nearest Steam library directory named {@code steamapps}, ignoring case.
+     *
+     * @param launchDirectory first directory to check before walking its parents
+     * @return the normalized absolute directory, or {@code null} outside a Steam library
+     */
+    static Path findSteamAppsParent(Path launchDirectory) {
         Path current = launchDirectory.toAbsolutePath().normalize();
         while (current != null) {
             Path name = current.getFileName();

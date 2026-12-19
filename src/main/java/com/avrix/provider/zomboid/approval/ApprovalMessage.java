@@ -234,7 +234,37 @@ public enum ApprovalMessage {
     DETAIL_SECTION_NOTES("detail.section.notes"),
 
     /** Background archive inspection is still running. */
-    DETAIL_INSPECTION_LOADING("detail.inspection.loading");
+    DETAIL_INSPECTION_LOADING("detail.inspection.loading"),
+
+    /** Target section heading when the number of affected classes is unknown. */
+    DETAIL_SECTION_TARGETS_PENDING("detail.section.targets.pending"),
+
+    /** Explains why inspection could not determine the affected classes. */
+    DETAIL_TARGETS_UNAVAILABLE("detail.targets.unavailable"),
+
+    /** Identifies a declared mixin missing from the archive. */
+    INSPECTION_MIXIN_MISSING("inspection.mixin.missing"),
+
+    /** Identifies a mixin that exceeds the inspection byte limit. */
+    INSPECTION_MIXIN_OVERSIZED("inspection.mixin.oversized"),
+
+    /** Reports why the plugin archive could not be read. */
+    INSPECTION_ARCHIVE_UNREADABLE("inspection.archive.unreadable"),
+
+    /** Reports a failure during archive inspection. */
+    INSPECTION_FAILED("inspection.failed"),
+
+    /** Identifies an unreadable mixin and the reason inspection failed. */
+    INSPECTION_MIXIN_UNREADABLE("inspection.mixin.unreadable"),
+
+    /** The declared class lacks a mixin annotation. */
+    INSPECTION_REASON_NOT_MIXIN("inspection.reason.notMixin"),
+
+    /** The mixin annotation declares no target classes. */
+    INSPECTION_REASON_NO_TARGETS("inspection.reason.noTargets"),
+
+    /** The inspector could not parse the class file. */
+    INSPECTION_REASON_INVALID_CLASS("inspection.reason.invalidClass");
 
     private final String key;
 

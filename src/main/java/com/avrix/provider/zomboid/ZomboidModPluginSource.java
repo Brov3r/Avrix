@@ -280,7 +280,7 @@ public final class ZomboidModPluginSource implements PluginSource {
         Set<Path> steamAppsRoots = new LinkedHashSet<>();
         // SteamCMD servers also keep Workshop content below the installation, not just in an ancestor library.
         steamAppsRoots.add(gameRoot.resolve("steamapps"));
-        Path ancestor = findSteamApps();
+        Path ancestor = ZomboidEnvironmentDetector.findSteamAppsParent(gameRoot);
         if (ancestor != null) {
             steamAppsRoots.add(ancestor);
         }
@@ -804,18 +804,6 @@ public final class ZomboidModPluginSource implements PluginSource {
             LOGGER.warn(message, e);
             return null;
         }
-    }
-
-    private Path findSteamApps() {
-        Path current = gameRoot;
-        while (current != null) {
-            Path name = current.getFileName();
-            if (name != null && name.toString().equalsIgnoreCase("steamapps")) {
-                return current;
-            }
-            current = current.getParent();
-        }
-        return null;
     }
 
     private static String workshopItemId(Path modDirectory) {

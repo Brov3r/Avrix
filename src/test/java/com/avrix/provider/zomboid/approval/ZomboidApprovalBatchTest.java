@@ -105,7 +105,10 @@ class ZomboidApprovalBatchTest {
         assertThat(ZomboidApprovalBatch.readRequest(new StringReader(requestWriter.toString()))).isEmpty();
 
         StringWriter responseWriter = new StringWriter();
-        ZomboidApprovalBatch.writeResponse(responseWriter, new ZomboidApprovalResponse(false, List.of()));
+        ZomboidApprovalResponse empty = ZomboidApprovalResponse.empty();
+        assertThatThrownBy(() -> empty.decisions().add(new ZomboidApprovalDecision("a".repeat(64), true)))
+                .isInstanceOf(UnsupportedOperationException.class);
+        ZomboidApprovalBatch.writeResponse(responseWriter, empty);
         ZomboidApprovalResponse response = ZomboidApprovalBatch.readResponse(
                 new StringReader(responseWriter.toString()));
         assertThat(response.persist()).isFalse();

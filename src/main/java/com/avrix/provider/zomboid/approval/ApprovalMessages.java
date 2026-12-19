@@ -11,10 +11,6 @@ import java.util.ResourceBundle;
  */
 public final class ApprovalMessages {
 
-    private static final String BUNDLE_NAME = "com.avrix.provider.zomboid.approval.translations.messages";
-    private static final ResourceBundle.Control CONTROL =
-            ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES);
-
     private ApprovalLanguage language;
     private ResourceBundle bundle;
 
@@ -50,7 +46,11 @@ public final class ApprovalMessages {
      */
     public void setLanguage(ApprovalLanguage language) {
         this.language = language == null ? ApprovalLanguages.defaultLanguage() : language;
-        this.bundle = load(this.language);
+        try {
+            this.bundle = ApprovalLanguages.loadBundle(this.language.locale());
+        } catch (MissingResourceException e) {
+            this.bundle = ApprovalLanguages.loadBundle(ApprovalLanguages.defaultLanguage().locale());
+        }
     }
 
     /**
@@ -100,17 +100,5 @@ public final class ApprovalMessages {
             result.append(current);
         }
         return result.toString();
-    }
-
-    private static ResourceBundle load(ApprovalLanguage language) {
-        try {
-            return ResourceBundle.getBundle(BUNDLE_NAME, language.locale(), CONTROL);
-        } catch (MissingResourceException e) {
-            return ResourceBundle.getBundle(
-                    BUNDLE_NAME,
-                    ApprovalLanguages.defaultLanguage().locale(),
-                    CONTROL
-            );
-        }
     }
 }
