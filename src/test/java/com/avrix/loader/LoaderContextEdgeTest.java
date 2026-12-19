@@ -66,6 +66,30 @@ class LoaderContextEdgeTest {
     }
 
     @Test
+    void shouldReleaseServicesAndPreserveFirstFatalShutdownFailure() {
+        RecordingPluginManager manager = new RecordingPluginManager();
+        Error first = new InternalError("plugin close");
+        manager.failure = first;
+        CountingClassLoader loader = new CountingClassLoader();
+        loader.uncheckedFailure = new InternalError("loader close");
+        LoaderContext context = new LoaderContext(loader, new StubGameProvider(), null, manager);
+        ServiceManager.register(KnotClassLoader.class, loader);
+        ServiceManager.register(PluginManager.class, manager);
+        try {
+            assertThatThrownBy(context::close).isSameAs(first);
+            assertThat(first.getSuppressed()).containsExactly(loader.uncheckedFailure);
+            context.close();
+            assertThat(manager.closeCalls).isOne();
+            assertThat(loader.closeCalls).isOne();
+            assertThat(ServiceManager.contains(KnotClassLoader.class)).isFalse();
+            assertThat(ServiceManager.contains(PluginManager.class)).isFalse();
+        } finally {
+            ServiceManager.unregister(KnotClassLoader.class, loader);
+            ServiceManager.unregister(PluginManager.class, manager);
+        }
+    }
+
+    @Test
     @DisplayName("Should rethrow a fatal classloader close failure")
     void shouldRethrowFatalClassLoaderCloseFailure() {
         CountingClassLoader classLoader = new CountingClassLoader();

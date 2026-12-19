@@ -7,7 +7,7 @@ import com.avrix.core.ServiceManager;
 import com.avrix.provider.DefaultLoaderProvider;
 
 /**
- * Test provider that replaces loader-owned registrations with equal but distinct instances before failing.
+ * Test provider that fails initialization and can replace loader-owned registrations or fail on close.
  */
 public final class RollbackGameProvider extends TestGameProvider {
 
@@ -15,6 +15,16 @@ public final class RollbackGameProvider extends TestGameProvider {
      * Provider identifier used by the rollback identity regression scenario.
      */
     public static final String ID = "rollback-provider";
+
+    /**
+     * Whether initialization replaces loader-owned registrations before failing.
+     */
+    public static volatile boolean replaceRegistrations = true;
+
+    /**
+     * Fatal error thrown by the next close invocation, or {@code null} to close normally.
+     */
+    public static volatile Error closeFailure;
 
     /**
      * Creates the provider for service discovery.
@@ -33,18 +43,32 @@ public final class RollbackGameProvider extends TestGameProvider {
     }
 
     /**
-     * Replaces loader-owned registrations with distinct instances and fails initialization.
+     * Optionally replaces loader-owned registrations with distinct instances, then fails initialization.
      *
      * @param classLoader flat classloader supplied by the loader factory
      * @throws IllegalStateException always to trigger factory rollback
      */
     @Override
     public void init(KnotClassLoader classLoader) {
-        ServiceManager.unregister(LoaderProvider.class);
-        ServiceManager.register(LoaderProvider.class, new DefaultLoaderProvider());
-        ServiceManager.unregister(GameProvider.class);
-        ServiceManager.register(GameProvider.class, new RollbackGameProvider());
+        if (replaceRegistrations) {
+            ServiceManager.unregister(LoaderProvider.class);
+            ServiceManager.register(LoaderProvider.class, new DefaultLoaderProvider());
+            ServiceManager.unregister(GameProvider.class);
+            ServiceManager.register(GameProvider.class, new RollbackGameProvider());
+        }
         throw new IllegalStateException("simulated rollback failure");
+    }
+
+    /**
+     * Closes the provider and throws the configured fatal close failure when present.
+     */
+    @Override
+    public void close() {
+        super.close();
+        Error failure = closeFailure;
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     /**

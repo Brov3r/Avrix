@@ -34,6 +34,33 @@ class LoaderFactoryRollbackIdentityTest {
     Path tempDir;
 
     @Test
+    @DisplayName("Should clean up registrations and context class loader when close fails fatally during rollback")
+    void shouldCleanUpWhenProviderCloseThrowsFatalErrorDuringRollback() throws Exception {
+        Path resultFile = tempDir.resolve("fatal-close-result.properties");
+        LoadingTestProcesses.runJava(
+                tempDir,
+                ChildMain.class,
+                List.of("-D" + ZomboidConstants.CACHE_DIR_PROPERTY + "=" + tempDir.resolve("fatal-close-cache")),
+                resultFile.toString(),
+                tempDir.resolve("fatal-plugins").toString(),
+                "fatal-close"
+        );
+
+        Properties result = new Properties();
+        try (InputStream input = Files.newInputStream(resultFile)) {
+            result.load(input);
+        }
+
+        assertThat(result.getProperty("threw")).isEqualTo("true");
+        assertThat(result.getProperty("exceptionType")).isEqualTo(InternalError.class.getName());
+        assertThat(result.getProperty("exceptionMessage")).contains("simulated fatal close failure");
+        assertThat(result.getProperty("fatalObjectPreserved")).isEqualTo("true");
+        assertThat(result.getProperty("registeredTypes")).isEmpty();
+        assertThat(result.getProperty("contextClassLoaderRestored")).isEqualTo("true");
+        assertThat(result.getProperty("closeCalls")).isEqualTo("1");
+    }
+
+    @Test
     @DisplayName("Should keep equal but distinct service replacements during factory rollback")
     void shouldKeepEqualButDistinctReplacementsDuringRollback() throws Exception {
         Path resultFile = tempDir.resolve("rollback-result.properties");
@@ -70,14 +97,18 @@ class LoaderFactoryRollbackIdentityTest {
         /**
          * Runs the rollback scenario and writes its result properties.
          *
-         * @param args result file path and plugins directory path
+         * @param args result file path, plugins directory path, and optional scenario mode
          * @throws Exception if the scenario or result serialization fails
          */
         public static void main(String[] args) throws Exception {
             Path resultFile = Path.of(args[0]);
             Path pluginsDirectory = Path.of(args[1]);
+            boolean fatalClose = args.length > 2 && "fatal-close".equals(args[2]);
             ServiceManager.clear();
             TestGameProvider.reset();
+            RollbackGameProvider.replaceRegistrations = !fatalClose;
+            Error fatalFailure = fatalClose ? new InternalError("simulated fatal close failure") : null;
+            RollbackGameProvider.closeFailure = fatalFailure;
             ClassLoader previousContextClassLoader = Thread.currentThread().getContextClassLoader();
 
             LoaderConfig config = new LoaderConfig(
@@ -92,14 +123,23 @@ class LoaderFactoryRollbackIdentityTest {
             );
 
             Properties result = new Properties();
+            Throwable caught = null;
             try {
                 LoaderFactory.create(config);
                 result.setProperty("threw", "false");
-            } catch (IllegalStateException exception) {
+            } catch (Throwable throwable) {
+                caught = throwable;
                 result.setProperty("threw", "true");
-                result.setProperty("exceptionMessage", String.valueOf(exception.getMessage()));
+                result.setProperty("exceptionType", throwable.getClass().getName());
+                result.setProperty("exceptionMessage", String.valueOf(throwable.getMessage()));
             }
 
+            result.setProperty("fatalObjectPreserved", Boolean.toString(fatalFailure != null && caught == fatalFailure));
+            result.setProperty("registeredTypes", String.join(",", ServiceManager.getRegisteredTypes().stream()
+                    .map(Class::getName)
+                    .sorted()
+                    .toList()));
+            result.setProperty("closeCalls", Integer.toString(TestGameProvider.closeCalls));
             result.setProperty("loaderReplacementPreserved", Boolean.toString(
                     ServiceManager.contains(LoaderProvider.class)
             ));

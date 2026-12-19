@@ -162,6 +162,10 @@ public final class LoaderContext implements AutoCloseable {
      * A factory-installed context classloader is restored only when the creating thread calls this method
      * and still uses this runtime's classloader. Closing from another thread never changes its owner's TCCL;
      * the owner may call this method again to restore its own TCCL after resources have already been closed.
+     * The first fatal failure is propagated after the remaining cleanup steps have been attempted.
+     *
+     * @throws VirtualMachineError if shutdown encounters a fatal JVM failure
+     * @throws ThreadDeath if shutdown encounters thread termination
      */
     @Override
     public void close() {
@@ -179,30 +183,48 @@ public final class LoaderContext implements AutoCloseable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        stopPlugins();
+        Error fatal = null;
+        try {
+            stopPlugins();
+        } catch (Error failure) {
+            fatal = failure;
+        }
 
         try {
             gameProvider.close();
         } catch (Throwable throwable) {
-            FatalErrors.rethrowIfFatal(throwable);
-            LOGGER.error("Failed to close game provider", throwable);
+            fatal = closeFailure(fatal, throwable, "Failed to close game provider");
         }
 
         try {
             classLoader.close();
         } catch (Throwable throwable) {
-            FatalErrors.rethrowIfFatal(throwable);
-            if (throwable instanceof IOException e) {
-                LOGGER.warn("Failed to close KnotClassLoader", e);
-            } else {
-                LOGGER.error("Failed to close KnotClassLoader", throwable);
-            }
+            fatal = closeFailure(fatal, throwable, "Failed to close KnotClassLoader");
         }
 
         unregisterIfSame(PluginManager.class, pluginManager);
         unregisterIfSame(GameProvider.class, gameProvider);
         unregisterIfSame(LoaderProvider.class, loaderProvider);
         unregisterIfSame(KnotClassLoader.class, classLoader);
+        if (fatal != null) {
+            throw fatal;
+        }
+    }
+
+    private static Error closeFailure(Error first, Throwable failure, String message) {
+        Error fatal = LoaderFactory.fatalError(failure);
+        if (fatal == null) {
+            if (failure instanceof IOException) {
+                LOGGER.warn(message, failure);
+            } else {
+                LOGGER.error(message, failure);
+            }
+        } else if (first == null) {
+            return fatal;
+        } else if (first != fatal) {
+            first.addSuppressed(fatal);
+        }
+        return first;
     }
 
     /**

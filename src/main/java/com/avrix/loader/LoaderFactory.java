@@ -130,56 +130,111 @@ public final class LoaderFactory {
             return new LoaderContext(classLoader, gameProvider, loaderProvider, pluginManager,
                     Thread.currentThread(), previousContextClassLoader);
         } catch (RuntimeException | Error e) {
-            closeQuietly(pluginManager);
-            closeQuietly(gameProvider);
-
-            if (pluginManagerRegistered) {
-                ServiceManager.unregister(PluginManager.class, pluginManager);
-            }
-            if (gameProviderRegistered) {
-                ServiceManager.unregister(GameProvider.class, gameProvider);
-            }
-            if (loaderProviderRegistered) {
-                ServiceManager.unregister(LoaderProvider.class, loaderProvider);
-            }
-            if (knotRegistered) {
-                ServiceManager.unregister(KnotClassLoader.class, classLoader);
-            }
-
+            Throwable failure = e;
             try {
-                classLoader.close();
-            } catch (IOException closeFailure) {
-                LOGGER.debug("Failed to close classloader after loader factory failure", closeFailure);
+                failure = closeQuietly(
+                        pluginManager, failure, "Failed to close plugin manager after loader factory failure");
+                failure = closeQuietly(
+                        gameProvider, failure, "Failed to close game provider after loader factory failure");
+                if (pluginManagerRegistered) {
+                    ServiceManager.unregister(PluginManager.class, pluginManager);
+                }
+                if (gameProviderRegistered) {
+                    ServiceManager.unregister(GameProvider.class, gameProvider);
+                }
+                if (loaderProviderRegistered) {
+                    ServiceManager.unregister(LoaderProvider.class, loaderProvider);
+                }
+                if (knotRegistered) {
+                    ServiceManager.unregister(KnotClassLoader.class, classLoader);
+                }
+                try {
+                    classLoader.close();
+                } catch (IOException closeFailure) {
+                    LOGGER.debug("Failed to close classloader after loader factory failure", closeFailure);
+                } catch (Throwable closeFailure) {
+                    failure = recordCloseFailure(
+                            failure, closeFailure, "Failed to close classloader after loader factory failure");
+                }
+            } finally {
+                if (Thread.currentThread().getContextClassLoader() == classLoader) {
+                    Thread.currentThread().setContextClassLoader(previousContextClassLoader);
+                }
             }
-
-            if (Thread.currentThread().getContextClassLoader() == classLoader) {
-                Thread.currentThread().setContextClassLoader(previousContextClassLoader);
+            if (failure instanceof Error error) {
+                throw error;
             }
-            throw e;
+            throw (RuntimeException) failure;
         }
     }
 
-    private static void closeQuietly(PluginManager pluginManager) {
+    private static Throwable closeQuietly(PluginManager pluginManager, Throwable primary, String message) {
         if (pluginManager == null) {
-            return;
+            return primary;
         }
         try {
             pluginManager.close();
+            return primary;
         } catch (Throwable throwable) {
-            FatalErrors.rethrowIfFatal(throwable);
-            LOGGER.debug("Failed to close plugin manager after loader factory failure", throwable);
+            return recordCloseFailure(primary, throwable, message);
         }
     }
 
-    private static void closeQuietly(GameProvider gameProvider) {
+    private static Throwable closeQuietly(GameProvider gameProvider, Throwable primary, String message) {
         if (gameProvider == null) {
-            return;
+            return primary;
         }
         try {
             gameProvider.close();
+            return primary;
         } catch (Throwable throwable) {
-            FatalErrors.rethrowIfFatal(throwable);
-            LOGGER.debug("Failed to close game provider after loader factory failure", throwable);
+            return recordCloseFailure(primary, throwable, message);
         }
+    }
+
+    /**
+     * Logs a non-fatal close failure, promotes a fatal close failure, and keeps a primary fatal failure
+     * while attaching a second distinct fatal failure as suppressed.
+     *
+     * @param primary      failure already selected for propagation
+     * @param closeFailure failure thrown by the close operation
+     * @param message      diagnostic message used for non-fatal failures
+     * @return selected failure to propagate
+     */
+    private static Throwable recordCloseFailure(Throwable primary, Throwable closeFailure, String message) {
+        if (closeFailure == null) {
+            return primary;
+        }
+        Error fatalClose = fatalError(closeFailure);
+        if (fatalClose == null) {
+            LOGGER.debug(message, closeFailure);
+            return primary;
+        }
+        Error fatalPrimary = fatalError(primary);
+        if (fatalPrimary != null) {
+            if (primary != fatalClose && fatalPrimary != fatalClose) {
+                primary.addSuppressed(fatalClose);
+            }
+            return primary;
+        }
+        if (primary != fatalClose) {
+            fatalClose.addSuppressed(primary);
+        }
+        return fatalClose;
+    }
+
+    /**
+     * Returns the fatal JVM failure contained in a throwable chain without throwing it.
+     *
+     * @param throwable failure to inspect
+     * @return fatal JVM failure object, or {@code null} when the failure is non-fatal
+     */
+    static Error fatalError(Throwable throwable) {
+        try {
+            FatalErrors.rethrowIfFatal(throwable);
+        } catch (Error fatal) {
+            return fatal;
+        }
+        return null;
     }
 }
