@@ -195,26 +195,28 @@ class DefaultPluginManagerClasspathConflictTest {
     }
 
     @Test
-    @DisplayName("Should tolerate multi-release and class-free archives")
-    void shouldTolerateMultiReleaseAndClassFreeArchives() {
+    @DisplayName("Should report only runtime-visible conflicts across multi-release and ordinary archives")
+    void shouldReportRuntimeVisibleConflicts() {
         createPluginJar(pluginsDirectory.resolve("empty.jar"), "empty", List.of(), false);
         createPluginJar(
                 pluginsDirectory.resolve("multi-one.jar"),
                 "multi-one",
-                List.of("META-INF/versions/11/com/example/Foo.class"),
+                List.of("META-INF/versions/11/com/example/Foo.class", "META-INF/versions/99/com/example/Bar.class"),
                 true
         );
         createPluginJar(
                 pluginsDirectory.resolve("multi-two.jar"),
                 "multi-two",
-                List.of("META-INF/versions/11/com/example/Foo.class"),
+                List.of("META-INF/versions/11/com/example/Foo.class", "com/example/Foo.class", "com/example/Bar.class"),
                 true
         );
 
+        createPluginJar(pluginsDirectory.resolve("regular.jar"), "regular", List.of("com/example/Foo.class"), false);
         manager.loadPlugins();
 
-        assertThat(manager.getPlugins()).containsKeys("empty", "multi-one", "multi-two");
-        assertThat(manager.getClasspathConflicts()).isEmpty();
+        assertThat(manager.getPlugins()).containsKeys("empty", "multi-one", "multi-two", "regular");
+        assertThat(manager.getClasspathConflicts()).containsExactly(new ClasspathConflict(
+                "com/example/Foo.class", List.of("multi-one", "multi-two", "regular"), "multi-one"));
     }
 
     private static Metadata metadata(String id) {

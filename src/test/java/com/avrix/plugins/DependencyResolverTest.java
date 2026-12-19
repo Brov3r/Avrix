@@ -223,6 +223,40 @@ class DependencyResolverTest {
     }
 
     @Test
+    @DisplayName("Should report only cycle members when a long soft tail follows the cycle")
+    void shouldReportOnlyCycleMembersWithLongSoftTail() {
+        var resolver = new DependencyResolver(List.of());
+        List<Metadata> candidates = new ArrayList<>();
+        candidates.add(builder("a", "1.0.0").loadAfter("b").build());
+        candidates.add(builder("b", "1.0.0").loadAfter("a").build());
+        String previous = "a";
+        for (int index = 0; index < 2000; index++) {
+            String id = "tail-%04d".formatted(index);
+            candidates.add(builder(id, "1.0.0").loadAfter(previous).build());
+            previous = id;
+        }
+
+        assertThatThrownBy(() -> resolver.resolve(candidates))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Cyclic plugin dependency or load order detected. Circular nodes: a, b");
+    }
+
+    @Test
+    @DisplayName("Should exclude an acyclic connector between two strongly connected components")
+    void shouldReportSeparateComponentsWithoutAcyclicConnector() {
+        var resolver = new DependencyResolver(List.of());
+        var pluginA = builder("a", "1.0.0").loadAfter("b").build();
+        var pluginB = builder("b", "1.0.0").loadAfter("a").build();
+        var connector = builder("connector", "1.0.0").loadAfter("b").build();
+        var pluginD = builder("d", "1.0.0").loadAfter("connector", "e").build();
+        var pluginE = builder("e", "1.0.0").loadAfter("d").build();
+
+        assertThatThrownBy(() -> resolver.resolve(List.of(pluginA, pluginB, connector, pluginD, pluginE)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Cyclic plugin dependency or load order detected. Circular nodes: a, b, d, e");
+    }
+
+    @Test
     @DisplayName("Should warn about unknown soft load-order targets")
     void shouldWarnAboutUnknownSoftLoadOrderTargets() {
         var plugin = builder("plugin", "1.0.0").loadBefore("missing-target").build();

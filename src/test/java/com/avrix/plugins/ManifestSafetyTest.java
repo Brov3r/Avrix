@@ -1,6 +1,7 @@
 package com.avrix.plugins;
 
 import com.avrix.core.Environment;
+import com.avrix.core.Metadata;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -13,6 +14,10 @@ import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -102,17 +107,125 @@ public class ManifestSafetyTest {
                 .hasMessageContaining("Required duplicate YAML key detection is unavailable");
     }
 
-    private Path write(String yaml, boolean jar) throws IOException {
-        Path path = directory.resolve(jar ? "plugin.jar" : "metadata.yml");
-        if (jar) {
-            try (var output = new JarOutputStream(Files.newOutputStream(path))) {
-                output.putNextEntry(new JarEntry("metadata.yml"));
-                output.write(yaml.getBytes(StandardCharsets.UTF_8));
-                output.closeEntry();
-            }
-        } else {
-            Files.writeString(path, yaml, StandardCharsets.UTF_8);
+    /**
+     * Verifies that one thread can reuse the JAR parser across malformed, duplicate-key, and valid manifests.
+     *
+     * @throws IOException if fixture files cannot be created
+     */
+    @Test
+    public void shouldReuseJarParserAfterFailedManifestsOnOneWorker() throws IOException {
+        Path validFirst = writeJar("valid-first.jar", """
+                schema: 1
+                id: valid-first
+                name: Valid First
+                version: 1.0.0
+                """);
+        Path malformed = writeJar("malformed.jar", """
+                schema: 1
+                id: malformed
+                name: [unclosed
+                version: 1.0.0
+                """);
+        Path duplicate = writeJar("duplicate.jar", """
+                schema: 1
+                id: duplicate
+                id: duplicate-second
+                name: Duplicate
+                version: 1.0.0
+                """);
+        Path validLast = writeJar("valid-last.jar", """
+                schema: 1
+                id: valid-last
+                name: Valid Last
+                version: 1.0.0
+                description: &empty null
+                dependencies: {library: *empty}
+                """);
+
+        PluginManifestParser parser = new PluginManifestParser();
+        assertThat(parser.fromJarFile(validFirst, "metadata.yml").id()).isEqualTo("valid-first");
+        assertThatThrownBy(() -> parser.fromJarFile(malformed, "metadata.yml"))
+                .isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> parser.fromJarFile(duplicate, "metadata.yml"))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("duplicate key");
+
+        Metadata metadata = parser.fromJarFile(validLast, "metadata.yml");
+        assertThat(metadata.id()).isEqualTo("valid-last");
+        assertThat(metadata.dependencies()).containsEntry("library", "*");
+        assertThatThrownBy(() -> parser.fromJarFile(duplicate, "metadata.yml"))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("duplicate key");
+    }
+
+    /**
+     * Verifies that concurrent workers do not share mutable YAML parser state between manifests.
+     *
+     * @throws Exception if fixtures cannot be created or worker tasks fail
+     */
+    @Test
+    public void shouldKeepConcurrentJarManifestsIsolatedAcrossThreads() throws Exception {
+        Path firstJar = writeJar("parallel-first.jar", """
+                schema: 1
+                id: parallel-first
+                name: Parallel First
+                version: 1.0.0
+                """);
+        Path secondJar = writeJar("parallel-second.jar", """
+                schema: 1
+                id: parallel-second
+                name: Parallel Second
+                version: 1.0.0
+                """);
+
+        PluginManifestParser parser = new PluginManifestParser();
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<Void> firstWorker = executor.submit(
+                    () -> parseRepeatedly(parser, firstJar, "parallel-first", start)
+            );
+            Future<Void> secondWorker = executor.submit(
+                    () -> parseRepeatedly(parser, secondJar, "parallel-second", start)
+            );
+            start.countDown();
+            firstWorker.get();
+            secondWorker.get();
         }
+    }
+
+    private static Void parseRepeatedly(
+            PluginManifestParser parser,
+            Path jar,
+            String expectedId,
+            CountDownLatch start
+    ) throws Exception {
+        start.await();
+        for (int i = 0; i < 25; i++) {
+            Metadata metadata = parser.fromJarFile(jar, "metadata.yml");
+            assertThat(metadata.id()).isEqualTo(expectedId);
+        }
+        return null;
+    }
+
+    private Path writeJar(String name, String yaml) throws IOException {
+        return writeJar(directory.resolve(name), yaml);
+    }
+
+    private Path writeJar(Path path, String yaml) throws IOException {
+        try (var output = new JarOutputStream(Files.newOutputStream(path))) {
+            output.putNextEntry(new JarEntry("metadata.yml"));
+            output.write(yaml.getBytes(StandardCharsets.UTF_8));
+            output.closeEntry();
+        }
+        return path;
+    }
+
+    private Path write(String yaml, boolean jar) throws IOException {
+        if (jar) {
+            return writeJar(directory.resolve("plugin.jar"), yaml);
+        }
+        Path path = directory.resolve("metadata.yml");
+        Files.writeString(path, yaml, StandardCharsets.UTF_8);
         return path;
     }
 

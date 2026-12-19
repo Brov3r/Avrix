@@ -12,6 +12,7 @@ import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -192,17 +193,13 @@ public final class DependencyResolver {
         }
 
         if (sortedList.size() != registry.size()) {
-            List<String> cycleNodes = inDegrees.entrySet().stream()
-                    .filter(entry -> entry.getValue() > 0)
-                    .map(Map.Entry::getKey)
-                    .sorted()
-                    .toList();
-            Set<String> circularIds = new TreeSet<>();
-            for (String id : cycleNodes) {
-                if (reachesItself(id, adjacencyList)) {
-                    circularIds.add(id);
+            Set<String> residual = new HashSet<>();
+            for (Map.Entry<String, Integer> entry : inDegrees.entrySet()) {
+                if (entry.getValue() > 0) {
+                    residual.add(entry.getKey());
                 }
             }
+            Set<String> circularIds = findCycleMembers(residual, adjacencyList);
             throw new ResolutionFailure(
                     circularIds,
                     "Cyclic plugin dependency or load order detected. Circular nodes: " + String.join(", ", circularIds)
@@ -531,19 +528,76 @@ public final class DependencyResolver {
         return selected;
     }
 
-    private static boolean reachesItself(String start, Map<String, Set<String>> graph) {
+    /**
+     * Finds identifiers that belong to a cycle in the residual graph left by the topological sort.
+     * <p>
+     * Iterative Kosaraju passes scan only residual nodes, avoid recursion depth limits, and exclude acyclic
+     * connectors that merely lead from one cyclic component to another.
+     *
+     * @param residual nodes with positive in-degree after the topological sort
+     * @param graph adjacency from prerequisites to dependents
+     * @return sorted identifiers of nodes belonging to a cyclic strongly connected component
+     */
+    private static Set<String> findCycleMembers(Set<String> residual, Map<String, Set<String>> graph) {
         Set<String> visited = new HashSet<>();
-        ArrayDeque<String> pending = new ArrayDeque<>(graph.get(start));
-        while (!pending.isEmpty()) {
-            String id = pending.removeFirst();
-            if (start.equals(id)) {
-                return true;
+        List<String> finishOrder = new ArrayList<>(residual.size());
+        ArrayDeque<DfsFrame> dfsStack = new ArrayDeque<>();
+        for (String start : residual) {
+            if (!visited.add(start)) {
+                continue;
             }
-            if (visited.add(id)) {
-                pending.addAll(graph.get(id));
+            dfsStack.push(new DfsFrame(start, graph.get(start).iterator()));
+            while (!dfsStack.isEmpty()) {
+                DfsFrame frame = dfsStack.peek();
+                if (frame.neighbors().hasNext()) {
+                    String next = frame.neighbors().next();
+                    if (residual.contains(next) && visited.add(next)) {
+                        dfsStack.push(new DfsFrame(next, graph.get(next).iterator()));
+                    }
+                } else {
+                    dfsStack.pop();
+                    finishOrder.add(frame.node());
+                }
             }
         }
-        return false;
+
+        Map<String, List<String>> reverse = new HashMap<>();
+        for (String node : residual) {
+            for (String target : graph.get(node)) {
+                if (residual.contains(target)) {
+                    reverse.computeIfAbsent(target, key -> new ArrayList<>()).add(node);
+                }
+            }
+        }
+
+        Set<String> cycleMembers = new TreeSet<>();
+        visited.clear();
+        List<String> component = new ArrayList<>();
+        ArrayDeque<String> stack = new ArrayDeque<>();
+        for (int index = finishOrder.size() - 1; index >= 0; index--) {
+            String start = finishOrder.get(index);
+            if (!visited.add(start)) {
+                continue;
+            }
+            component.clear();
+            stack.push(start);
+            while (!stack.isEmpty()) {
+                String node = stack.pop();
+                component.add(node);
+                for (String predecessor : reverse.getOrDefault(node, List.of())) {
+                    if (visited.add(predecessor)) {
+                        stack.push(predecessor);
+                    }
+                }
+            }
+            if (component.size() > 1 || graph.get(start).contains(start)) {
+                cycleMembers.addAll(component);
+            }
+        }
+        return cycleMembers;
+    }
+
+    private record DfsFrame(String node, Iterator<String> neighbors) {
     }
 
     private static final class ResolutionFailure extends IllegalStateException {

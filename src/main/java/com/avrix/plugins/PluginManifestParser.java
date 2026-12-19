@@ -43,6 +43,7 @@ import java.util.jar.JarFile;
 public final class PluginManifestParser {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PluginManifestParser.class);
+    private static volatile Field duplicateKeyField;
     private final boolean strict;
 
     private static final Set<String> KNOWN_KEYS = Set.of(
@@ -200,7 +201,7 @@ public final class PluginManifestParser {
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(jar.getInputStream(entry), StandardCharsets.UTF_8.newDecoder())
             )) {
-                YamlConfigurationLoader loader = YamlConfigurationLoader.builder().build();
+                YamlConfigurationLoader loader = JarLoaderHolder.INSTANCE;
                 Metadata metadata = parseNode(loadManifest(loader, reader), source);
                 LOGGER.debug("Successfully loaded metadata for plugin [{}] (v{})", metadata.id(), metadata.version());
                 return metadata;
@@ -235,9 +236,18 @@ public final class PluginManifestParser {
      * collected during manifest parsing.
      *
      * @param jar open plugin archive
-     * @return immutable list of class resource paths
+     * @return immutable list of effective class resource paths for the current Java runtime
+     * @throws IOException if the runtime view of a multi-release archive cannot be opened
      */
-    static List<String> collectClassEntries(JarFile jar) {
+    static List<String> collectClassEntries(JarFile jar) throws IOException {
+        if (jar.isMultiRelease()) {
+            // Only class lookup follows the runtime version; the plugin descriptor stays at the archive root.
+            try (JarFile runtime = new JarFile(new File(jar.getName()), false, JarFile.OPEN_READ,
+                    JarFile.runtimeVersion())) {
+                return runtime.versionedStream().map(JarEntry::getName)
+                        .filter(PluginManifestParser::isClassEntry).toList();
+            }
+        }
         List<String> classEntries = new ArrayList<>();
         Enumeration<JarEntry> entries = jar.entries();
         while (entries.hasMoreElements()) {
@@ -247,13 +257,15 @@ public final class PluginManifestParser {
             }
 
             String entryName = entry.getName();
-            if (entryName.endsWith(".class")
-                    && !entryName.startsWith("META-INF/")
-                    && !"module-info.class".equals(entryName)) {
+            if (isClassEntry(entryName)) {
                 classEntries.add(entryName);
             }
         }
         return List.copyOf(classEntries);
+    }
+
+    private static boolean isClassEntry(String name) {
+        return name.endsWith(".class") && !name.startsWith("META-INF/") && !"module-info.class".equals(name);
     }
 
     /**
@@ -310,7 +322,14 @@ public final class PluginManifestParser {
      */
     private static ConfigurationNode loadManifest(YamlConfigurationLoader loader, BufferedReader reader)
             throws SerializationException {
-        Object document = enableDuplicateKeyDetection(loader).load(reader);
+        Yaml yaml = enableDuplicateKeyDetection(loader);
+        Object document;
+        try {
+            document = yaml.load(reader);
+        } catch (RuntimeException | Error e) {
+            resetThreadYaml(loader);
+            throw e;
+        }
         if (document instanceof Map<?, ?> manifest
                 && manifest.get("dependencies") instanceof Map<?, ?> declaredDependencies) {
             Map<Object, Object> dependencies = new LinkedHashMap<>();
@@ -908,8 +927,7 @@ public final class PluginManifestParser {
                 throw new IllegalStateException("YAML parser is unavailable or incompatible");
             }
             Object constructor = readField(yaml, "constructor");
-            Field option = findField(constructor.getClass(), "allowDuplicateKeys");
-            option.setAccessible(true);
+            Field option = resolveDuplicateKeyField(constructor.getClass());
             option.setBoolean(constructor, false);
             if (option.getBoolean(constructor)) {
                 throw new IllegalStateException("Duplicate YAML keys remain enabled");
@@ -917,6 +935,47 @@ public final class PluginManifestParser {
             return yaml;
         } catch (ReflectiveOperationException | RuntimeException e) {
             throw withCause("Required duplicate YAML key detection is unavailable", e);
+        }
+    }
+
+    /**
+     * Resolves and caches the inherited duplicate-key option field on a YAML constructor.
+     *
+     * @param constructorType runtime constructor type supplied by the YAML parser
+     * @return accessible field controlling duplicate-key rejection
+     * @throws NoSuchFieldException if the embedded parser no longer exposes the option
+     */
+    private static Field resolveDuplicateKeyField(Class<?> constructorType) throws NoSuchFieldException {
+        Field field = duplicateKeyField;
+        if (field == null) {
+            synchronized (PluginManifestParser.class) {
+                field = duplicateKeyField;
+                if (field == null) {
+                    field = findField(constructorType, "allowDuplicateKeys");
+                    field.setAccessible(true);
+                    duplicateKeyField = field;
+                }
+            }
+        }
+        return field;
+    }
+
+    /**
+     * Discards the current thread's YAML parser after a failed load.
+     * <p>
+     * Configurate keeps a per-thread SnakeYAML instance. After a failed document construction, pending map/set
+     * filling and composer state can remain in that instance, so the next manifest on this thread needs a fresh parser.
+     *
+     * @param loader loader whose per-thread parser must be discarded
+     */
+    private static void resetThreadYaml(YamlConfigurationLoader loader) {
+        try {
+            Object yamlHolder = readField(loader, "yaml");
+            if (yamlHolder instanceof ThreadLocal<?> threadLocal) {
+                threadLocal.remove();
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            LOGGER.warn("Failed to reset the per-thread YAML parser after a manifest parse failure", e);
         }
     }
 
@@ -972,6 +1031,16 @@ public final class PluginManifestParser {
      */
     private void warn(String source, String message) {
         LOGGER.warn("{}: {}", source, message);
+    }
+
+    /**
+     * Lazily creates the shared pathless loader used for in-archive manifests.
+     * <p>
+     * The loader is immutable apart from Configurate's own per-thread YAML parser, so threads never share a mutable
+     * parser instance.
+     */
+    private static final class JarLoaderHolder {
+        private static final YamlConfigurationLoader INSTANCE = YamlConfigurationLoader.builder().build();
     }
 
     /**

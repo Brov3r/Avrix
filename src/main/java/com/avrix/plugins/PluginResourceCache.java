@@ -22,28 +22,32 @@ import java.util.jar.JarFile;
  * Caches plugin archive entry names and small resource payloads.
  *
  * <p>The cache is keyed by normalized archive path and invalidated when the archive size or modification time
- * changes or when {@link #invalidate(Path)} is called. Archive indexes and payloads are bounded LRU caches;
- * large resources are read directly and are not retained.
+ * changes, when an archive disappears, or when {@link #invalidate(Path)} is called. A version change forgets all
+ * cached data for that archive path so an older generation cannot be reused after the archive metadata repeats.
+ * Archive indexes and payloads are bounded LRU caches; large resources are read directly and are not retained.
  */
 public final class PluginResourceCache {
 
     private static final long MAX_CACHED_RESOURCE_BYTES = 512L * 1024L;
     private static final int MAX_CACHED_RESOURCES = 128;
     private static final int MAX_CACHED_ARCHIVES = 128;
-    private static final Map<Path, ArchiveIndex> INDEX_CACHE = new LinkedHashMap<>(64, 0.75f, true) {
+    // INDEX_CACHE, RESOURCE_CACHE and ArchiveState contents are guarded by RESOURCE_CACHE's monitor.
+    private static final Map<Path, ArchiveState> INDEX_CACHE = new LinkedHashMap<>(64, 0.75f, true) {
         /**
-         * Keeps the archive index within its established archive-count bound.
+         * Keeps the archive index within its established archive-count bound and drops evicted payloads.
          *
-         * @param eldest least recently used archive index considered for eviction
-         * @return {@code true} when retaining the index would exceed the archive limit
+         * @param eldest least recently used archive state considered for eviction
+         * @return {@code true} when retaining the state would exceed the archive limit
          */
         @Override
-        protected boolean removeEldestEntry(Map.Entry<Path, ArchiveIndex> eldest) {
-            return size() > MAX_CACHED_ARCHIVES;
+        protected boolean removeEldestEntry(Map.Entry<Path, ArchiveState> eldest) {
+            if (size() <= MAX_CACHED_ARCHIVES) {
+                return false;
+            }
+            removePayloadLocked(eldest.getKey());
+            return true;
         }
     };
-    // Guarded by RESOURCE_CACHE's monitor so version checks and cache updates are atomic without covering I/O.
-    private static long invalidationVersion;
     private static final Map<ResourceKey, byte[]> RESOURCE_CACHE = Collections.synchronizedMap(
             new LinkedHashMap<>(64, 0.75f, true) {
                 /**
@@ -102,10 +106,51 @@ public final class PluginResourceCache {
     static void invalidate(Path jarPath) {
         Path archiveKey = normalize(jarPath);
         synchronized (RESOURCE_CACHE) {
-            invalidationVersion++;
-            INDEX_CACHE.remove(archiveKey);
-            RESOURCE_CACHE.keySet().removeIf(key -> key.jarPath().equals(archiveKey));
+            invalidateLocked(archiveKey);
         }
+    }
+
+    /**
+     * Drops cached data for one archive and prevents earlier reads from publishing.
+     * Must be called with the resource cache monitor held.
+     *
+     * @param archiveKey normalized archive path
+     */
+    private static void invalidateLocked(Path archiveKey) {
+        INDEX_CACHE.remove(archiveKey);
+        removePayloadLocked(archiveKey);
+    }
+
+    /**
+     * Drops cached payloads for one archive path.
+     * Must be called with the resource cache monitor held.
+     *
+     * @param archiveKey normalized archive path
+     */
+    private static void removePayloadLocked(Path archiveKey) {
+        RESOURCE_CACHE.keySet().removeIf(key -> key.jarPath().equals(archiveKey));
+    }
+
+    /**
+     * Observes archive metadata and creates a fresh state token when its generation changes.
+     * Must be called with the resource cache monitor held.
+     *
+     * @param archiveKey normalized archive path
+     * @param size current archive size
+     * @param modified current archive modification time
+     * @return current archive state identity used to validate cache publication after I/O
+     */
+    private static ArchiveState observeArchiveLocked(Path archiveKey, long size, FileTime modified) {
+        ArchiveState state = INDEX_CACHE.get(archiveKey);
+        if (state != null && state.size == size && state.modified.equals(modified)) {
+            return state;
+        }
+        if (state != null) {
+            removePayloadLocked(archiveKey);
+        }
+        state = new ArchiveState(size, modified);
+        INDEX_CACHE.put(archiveKey, state);
+        return state;
     }
 
     /**
@@ -124,16 +169,17 @@ public final class PluginResourceCache {
             size = attributes.size();
             modified = attributes.lastModifiedTime();
         } catch (FileNotFoundException | NoSuchFileException e) {
+            invalidate(jarPath);
             return Optional.empty();
         }
 
         Path archiveKey = normalize(jarPath);
-        long version;
+        ArchiveState state;
         ResourceKey cacheKey;
         byte[] cached;
         synchronized (RESOURCE_CACHE) {
-            version = invalidationVersion;
-            cacheKey = new ResourceKey(archiveKey, entryName, modified, size);
+            state = observeArchiveLocked(archiveKey, size, modified);
+            cacheKey = new ResourceKey(archiveKey, entryName);
             cached = RESOURCE_CACHE.get(cacheKey);
         }
         if (cached != null) {
@@ -151,28 +197,35 @@ public final class PluginResourceCache {
                 if (bytes.length <= MAX_CACHED_RESOURCE_BYTES) {
                     byte[] copy = bytes.clone();
                     synchronized (RESOURCE_CACHE) {
-                        if (invalidationVersion == version) {
+                        if (INDEX_CACHE.get(archiveKey) == state) {
                             RESOURCE_CACHE.put(cacheKey, copy);
                         }
                     }
                 }
                 return Optional.of(bytes);
             }
-        } catch (FileNotFoundException e) {
+        } catch (FileNotFoundException | NoSuchFileException e) {
+            invalidate(jarPath);
             return Optional.empty();
         }
     }
 
     private static ArchiveIndex index(Path jarPath) throws IOException {
-        BasicFileAttributes attributes = Files.readAttributes(jarPath, BasicFileAttributes.class);
+        BasicFileAttributes attributes;
+        try {
+            attributes = Files.readAttributes(jarPath, BasicFileAttributes.class);
+        } catch (FileNotFoundException | NoSuchFileException e) {
+            invalidate(jarPath);
+            throw e;
+        }
         long size = attributes.size();
         FileTime modified = attributes.lastModifiedTime();
         Path archiveKey = normalize(jarPath);
-        long version;
+        ArchiveState state;
         synchronized (RESOURCE_CACHE) {
-            version = invalidationVersion;
-            ArchiveIndex cached = INDEX_CACHE.get(archiveKey);
-            if (cached != null && cached.size() == size && cached.modified().equals(modified)) {
+            state = observeArchiveLocked(archiveKey, size, modified);
+            ArchiveIndex cached = state.index;
+            if (cached != null) {
                 return cached;
             }
         }
@@ -186,12 +239,15 @@ public final class PluginResourceCache {
                     entries.add(entry.getName());
                 }
             }
+        } catch (FileNotFoundException | NoSuchFileException e) {
+            invalidate(jarPath);
+            throw e;
         }
 
-        ArchiveIndex index = new ArchiveIndex(size, modified, List.copyOf(entries), Set.copyOf(entries));
+        ArchiveIndex index = new ArchiveIndex(List.copyOf(entries), Set.copyOf(entries));
         synchronized (RESOURCE_CACHE) {
-            if (invalidationVersion == version) {
-                INDEX_CACHE.put(archiveKey, index);
+            if (INDEX_CACHE.get(archiveKey) == state) {
+                state.index = index;
             }
         }
         return index;
@@ -210,14 +266,23 @@ public final class PluginResourceCache {
     /**
      * Preserves enumeration order while providing constant-time expected membership checks.
      *
-     * @param size archive size used for per-access invalidation
-     * @param modified archive timestamp used for per-access invalidation
      * @param entries non-directory entry names in their original JAR order
      * @param membership immutable lookup set containing the same entry names
      */
-    private record ArchiveIndex(long size, FileTime modified, List<String> entries, Set<String> membership) {
+    private record ArchiveIndex(List<String> entries, Set<String> membership) {
     }
 
-    private record ResourceKey(Path jarPath, String entryName, FileTime modified, long size) {
+    private record ResourceKey(Path jarPath, String entryName) {
+    }
+
+    private static final class ArchiveState {
+        private final long size;
+        private final FileTime modified;
+        private ArchiveIndex index;
+
+        private ArchiveState(long size, FileTime modified) {
+            this.size = size;
+            this.modified = modified;
+        }
     }
 }

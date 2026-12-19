@@ -154,6 +154,63 @@ class PluginResourceCacheGenerationTest {
                 .containsExactly("SECOND!!".getBytes(StandardCharsets.UTF_8));
     }
 
+    @Test
+    void shouldNeverReturnEarlierPayloadWhenTimestampRepeatsAfterObservedChange(@TempDir Path tempDir) throws IOException {
+        Path archive = tempDir.resolve("generations.jar");
+        FileTime firstModified = FileTime.fromMillis(FIXED_MODIFIED_MILLIS);
+        FileTime secondModified = FileTime.fromMillis(FIXED_MODIFIED_MILLIS + 10_000L);
+        byte[] first = "AAAA".getBytes(StandardCharsets.UTF_8);
+        byte[] second = "BBBB".getBytes(StandardCharsets.UTF_8);
+        byte[] third = "CCCC".getBytes(StandardCharsets.UTF_8);
+
+        writeStoredJar(archive, Map.of("value.txt", first));
+        Files.setLastModifiedTime(archive, firstModified);
+        long size = Files.size(archive);
+        assertThat(PluginResourceCache.read(archive, "value.txt").orElseThrow()).containsExactly(first);
+
+        writeStoredJar(archive, Map.of("value.txt", second));
+        Files.setLastModifiedTime(archive, secondModified);
+        assertThat(Files.size(archive)).isEqualTo(size);
+        assertThat(PluginResourceCache.read(archive, "value.txt").orElseThrow()).containsExactly(second);
+
+        writeStoredJar(archive, Map.of("value.txt", third));
+        Files.setLastModifiedTime(archive, firstModified);
+        assertThat(Files.size(archive)).isEqualTo(size);
+        assertThat(Files.getLastModifiedTime(archive)).isEqualTo(firstModified);
+        assertThat(PluginResourceCache.read(archive, "value.txt").orElseThrow()).containsExactly(third);
+    }
+
+    @Test
+    void shouldForgetEarlierPayloadWhenIndexObservesArchiveChange(@TempDir Path tempDir) throws IOException {
+        Path archive = tempDir.resolve("indexed-generations.jar");
+        FileTime firstModified = FileTime.fromMillis(FIXED_MODIFIED_MILLIS);
+        FileTime secondModified = FileTime.fromMillis(FIXED_MODIFIED_MILLIS + 10_000L);
+        byte[] first = "AAAA".getBytes(StandardCharsets.UTF_8);
+        byte[] second = "BBBB".getBytes(StandardCharsets.UTF_8);
+        byte[] third = "CCCC".getBytes(StandardCharsets.UTF_8);
+
+        writeStoredJar(archive, Map.of("a.txt", first));
+        Files.setLastModifiedTime(archive, firstModified);
+        long size = Files.size(archive);
+        assertThat(PluginResourceCache.read(archive, "a.txt").orElseThrow()).containsExactly(first);
+        assertThat(PluginResourceCache.entryNames(archive)).containsExactly("a.txt");
+
+        writeStoredJar(archive, Map.of("b.txt", second));
+        Files.setLastModifiedTime(archive, secondModified);
+        assertThat(Files.size(archive)).isEqualTo(size);
+        assertThat(PluginResourceCache.entryNames(archive)).containsExactly("b.txt");
+        synchronized (resourceCache) {
+            assertThat(resourceCache).isEmpty();
+        }
+
+        writeStoredJar(archive, Map.of("c.txt", third));
+        Files.setLastModifiedTime(archive, firstModified);
+        assertThat(Files.size(archive)).isEqualTo(size);
+        assertThat(PluginResourceCache.entryNames(archive)).containsExactly("c.txt");
+        assertThat(PluginResourceCache.read(archive, "a.txt")).isEmpty();
+        assertThat(PluginResourceCache.read(archive, "c.txt").orElseThrow()).containsExactly(third);
+    }
+
     private static Path normalize(Path path) {
         return path.toAbsolutePath().normalize();
     }
