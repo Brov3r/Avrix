@@ -209,21 +209,26 @@ class KnotClassLoaderEdgeTest {
     }
 
     @Test
-    @DisplayName("Should use raw bytecode when strict transformation is disabled")
+    @DisplayName("Should discard in-place edits when a transformer fails in lenient mode")
     void shouldUseRawBytecodeWhenTransformationFailsLeniently() throws Exception {
         Path classesDir = Files.createDirectories(tempDir.resolve("lenient-failure-classes"));
         writeClassFile(classesDir, TargetGameService.class.getName());
 
         try (TestableKnotClassLoader loader = new TestableKnotClassLoader(
                 new URL[]{classesDir.toUri().toURL()}, PARENT)) {
+            AtomicInteger edits = new AtomicInteger();
             loader.setClassTransformer((name, bytes) -> {
+                replaceAsciiInPlace(bytes, "Hello, ", "Xello, ");
+                edits.incrementAndGet();
                 throw new IllegalStateException("simulated mixin failure");
             });
 
             Class<?> loaded = loader.findClassDirect(TargetGameService.class.getName());
 
-            assertThat(loaded).isNotNull();
-            assertThat(loaded.getDeclaredConstructor().newInstance()).isNotNull();
+            assertThat(edits).hasValue(1);
+            Object instance = loaded.getDeclaredConstructor().newInstance();
+            assertThat(loaded.getMethod("getGreeting", String.class).invoke(instance, "World"))
+                    .isEqualTo("Hello, World");
         }
     }
 
@@ -292,27 +297,6 @@ class KnotClassLoaderEdgeTest {
     }
 
     @Test
-    @DisplayName("Should report the first occurrence and enumerate all colliding resources")
-    void shouldFindResourceAcrossCollidingEntries() throws Exception {
-        Path firstDir = Files.createDirectories(tempDir.resolve("first"));
-        Path secondDir = Files.createDirectories(tempDir.resolve("second"));
-        Files.createDirectories(firstDir.resolve("shared"));
-        Files.createDirectories(secondDir.resolve("shared"));
-        Files.writeString(firstDir.resolve("shared/data.txt"), "first");
-        Files.writeString(secondDir.resolve("shared/data.txt"), "second");
-
-        try (KnotClassLoader loader = new KnotClassLoader(
-                new URL[]{firstDir.toUri().toURL(), secondDir.toUri().toURL()}, PARENT)) {
-            URL resource = loader.findResource("shared/data.txt");
-
-            assertThat(resource).isNotNull();
-            assertThat(resource.toExternalForm()).contains("first");
-            assertThat(Collections.list(loader.findResources("shared/data.txt"))).hasSize(2);
-            assertThat(loader.findResource("shared/data.txt")).isNotNull();
-        }
-    }
-
-    @Test
     @DisplayName("Should return null for missing and empty resource names")
     void shouldReturnNullForMissingAndEmptyResources() throws Exception {
         try (KnotClassLoader loader = new KnotClassLoader(new URL[0], PARENT)) {
@@ -354,7 +338,7 @@ class KnotClassLoaderEdgeTest {
         Path classesDir = Files.createDirectories(tempDir.resolve("classes"));
         writeClassFile(classesDir, TargetGameService.class.getName());
 
-        byte[] patched = replaceAscii(
+        byte[] patched = replaceAsciiInPlace(
                 readClassBytes(TargetGameService.class.getName()),
                 "TargetGameService",
                 "TargetGameServicX");
@@ -432,7 +416,7 @@ class KnotClassLoaderEdgeTest {
         try (KnotClassLoader loader = new KnotClassLoader(
                 new URL[]{classesDir.toUri().toURL()}, PARENT)) {
             loader.setClassTransformer((className, rawBytes) ->
-                    replaceAscii(rawBytes, "Hello, ", "Howdy, "));
+                    replaceAsciiInPlace(rawBytes, "Hello, ", "Howdy, "));
 
             Class<?> loaded = loader.loadClass(TargetGameService.class.getName());
             Object instance = loaded.getDeclaredConstructor().newInstance();
@@ -503,14 +487,13 @@ class KnotClassLoaderEdgeTest {
         }
     }
 
-    private static byte[] replaceAscii(byte[] source, String from, String to) {
+    private static byte[] replaceAsciiInPlace(byte[] result, String from, String to) {
         byte[] needle = from.getBytes(StandardCharsets.US_ASCII);
         byte[] replacement = to.getBytes(StandardCharsets.US_ASCII);
         if (needle.length != replacement.length) {
             throw new IllegalArgumentException("Replacement must have the same length as the pattern");
         }
 
-        byte[] result = source.clone();
         boolean replaced = false;
         for (int index = 0; index <= result.length - needle.length; index++) {
             boolean matches = true;

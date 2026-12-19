@@ -90,6 +90,9 @@ Follow the [first plugin tutorial](./wiki/en-US/wiki-quick-start.md#-quick-start
 `metadata.yml` and your entrypoint. See also [Mixins](./wiki/en-US/loader/wiki-mixin.md) and
 [Services](./wiki/en-US/loader/wiki-services.md).
 
+If a class transformer fails in lenient mode, Avrix logs the failure and loads the original bytecode,
+discarding any in-place edits. In strict mode, the failure stops class loading.
+
 ## 🧪 Building
 
 From the repository root, using JDK 25:

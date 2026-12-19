@@ -1079,7 +1079,8 @@ public class KnotClassLoader extends URLClassLoader {
         }
 
         try {
-            byte[] result = transformer.transform(className, rawBytes);
+            // A transformer may edit its input before failing or declining the transformation.
+            byte[] result = transformer.transform(className, rawBytes.clone());
 
             if (result != null) {
                 LOGGER.debug("Transformed class: [{}]", className);

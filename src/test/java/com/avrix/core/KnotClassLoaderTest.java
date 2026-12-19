@@ -270,8 +270,8 @@ class KnotClassLoaderTest {
     }
 
     @Test
-    @DisplayName("Should invoke a configured ClassTransformer while loading a local class")
-    void shouldInvokeConfiguredTransformer() throws Exception {
+    @DisplayName("Should discard edits when the configured transformer returns null")
+    void shouldDiscardEditsWhenTransformerReturnsNull() throws Exception {
         Path classesDir = Files.createDirectories(tempDir.resolve("classes"));
         writeClassFile(classesDir, TargetGameService.class.getName());
 
@@ -281,6 +281,7 @@ class KnotClassLoaderTest {
                 new URL[]{classesDir.toUri().toURL()}, PARENT)) {
             loader.setClassTransformer((className, originalBytes) -> {
                 transformedClasses.add(className);
+                originalBytes[0] = 0;
                 return null;
             });
 
@@ -296,35 +297,45 @@ class KnotClassLoaderTest {
     void shouldIgnoreTransformerFailure() throws Exception {
         Path classesDir = Files.createDirectories(tempDir.resolve("classes"));
         writeClassFile(classesDir, TargetGameService.class.getName());
+        List<String> attempted = new ArrayList<>();
 
         try (KnotClassLoader loader = new KnotClassLoader(
                 new URL[]{classesDir.toUri().toURL()}, PARENT)) {
             loader.setClassTransformer((className, originalBytes) -> {
+                attempted.add(className);
                 throw new IllegalStateException("Transformer failure");
             });
 
             Class<?> loaded = loader.loadClass(TargetGameService.class.getName());
 
+            assertThat(attempted).containsExactly(TargetGameService.class.getName());
             assertThat(loaded.getClassLoader()).isSameAs(loader);
+            Object instance = loaded.getDeclaredConstructor().newInstance();
+            assertThat(loaded.getMethod("getGreeting", String.class).invoke(instance, "World"))
+                    .isEqualTo("Hello, World");
         }
     }
 
     @Test
-    @DisplayName("Should find local resources and tolerate duplicate resource paths")
+    @DisplayName("Should return the first matching resource and enumerate duplicates in classpath order")
     void shouldHandleResourceCollisions() throws Exception {
         Path firstDir = Files.createDirectories(tempDir.resolve("first"));
         Path secondDir = Files.createDirectories(tempDir.resolve("second"));
         Files.createDirectories(firstDir.resolve("dup"));
         Files.createDirectories(secondDir.resolve("dup"));
-        Files.writeString(firstDir.resolve("dup").resolve("data.txt"), "first");
-        Files.writeString(secondDir.resolve("dup").resolve("data.txt"), "second");
+        Path first = Files.writeString(firstDir.resolve("dup").resolve("data.txt"), "first");
+        Path second = Files.writeString(secondDir.resolve("dup").resolve("data.txt"), "second");
 
         try (KnotClassLoader loader = new KnotClassLoader(
                 new URL[]{firstDir.toUri().toURL(), secondDir.toUri().toURL()}, PARENT)) {
-            assertThat(loader.findResource("dup/data.txt")).isNotNull();
-            assertThat(loader.findResource("dup/data.txt")).isNotNull();
-            assertThat(loader.getResource("dup/data.txt")).isNotNull();
-            assertThat(Collections.list(loader.findResources("dup/data.txt"))).hasSize(2);
+            URL winner = first.toUri().toURL();
+            assertThat(loader.findResource("dup/data.txt")).isEqualTo(winner);
+            List<URL> resources = Collections.list(loader.findResources("dup/data.txt"));
+            assertThat(resources).containsExactly(winner, second.toUri().toURL());
+            assertThat(Files.readString(Path.of(resources.getFirst().toURI()))).isEqualTo("first");
+            assertThat(Files.readString(Path.of(resources.getLast().toURI()))).isEqualTo("second");
+            assertThat(loader.findResource("dup/data.txt")).isEqualTo(winner);
+            assertThat(loader.getResource("dup/data.txt")).isEqualTo(winner);
             assertThat(loader.findResource("dup/missing.txt")).isNull();
         }
     }
