@@ -9,21 +9,25 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
- * Applies age and size retention to per-launch Avrix log files.
+ * Applies age and size retention to standard Avrix log files.
  * <p>
- * Logback rotates files inside one launch, but a unique active file name per launch means its rolling policy cannot
- * see files created by earlier launches. This utility enforces the same limits across launches and deliberately avoids
- * SLF4J so the bootstrap entrypoint can run it before the logger subsystem is initialized.
+ * Only {@code avrix.log}, legacy {@code avrix.yyyy-MM-dd.N.log}, per-launch
+ * {@code avrix-yyyy-MM-dd_HH-mm-ss-SSS.log}, and their matching rolling {@code .yyyy-MM-dd.N.log} files are
+ * eligible. Logback rotates files inside one launch, but a unique active file name per launch means its rolling
+ * policy cannot see files created by earlier launches. This utility enforces the same limits across launches and
+ * deliberately avoids SLF4J so the bootstrap entrypoint can run it before the logger subsystem is initialized.
  */
 public final class LogRetention {
 
     private static final String LOG_DIR_PROPERTY = "avrix.log.dir";
     private static final Path DEFAULT_LOG_DIR = Path.of("./logs");
-    private static final String LOG_FILE_PREFIX = "avrix-";
-    private static final String LEGACY_LOG_FILE_PREFIX = "avrix.";
-    private static final String LOG_FILE_SUFFIX = ".log";
+    private static final Pattern LEGACY_LOG_FILE_PATTERN =
+            Pattern.compile("avrix(?:\\.\\d{4}-\\d{2}-\\d{2}\\.\\d+)?\\.log");
+    private static final Pattern LAUNCH_LOG_FILE_PATTERN = Pattern.compile(
+            "avrix-\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}-\\d{3}(?:\\.\\d{4}-\\d{2}-\\d{2}\\.\\d+)?\\.log");
     private static final int DEFAULT_MAX_HISTORY_DAYS = 7;
     private static final long DEFAULT_TOTAL_SIZE_CAP_BYTES = 1L << 30;
 
@@ -37,7 +41,7 @@ public final class LogRetention {
     }
 
     /**
-     * Deletes expired per-launch log files and enforces the total size cap.
+     * Deletes expired standard Avrix log files and enforces the total size cap.
      * <p>
      * Missing or unreadable log directories are ignored, and individual deletion failures do not stop cleanup. The
      * newest file remaining after age-based cleanup is preserved by size-based cleanup, even when it alone exceeds
@@ -117,11 +121,8 @@ public final class LogRetention {
 
     private static boolean isLogFile(Path path) {
         String name = path.getFileName().toString();
-        if (!name.endsWith(LOG_FILE_SUFFIX)) {
-            return false;
-        }
-        // Include the shared avrix.log scheme used before logs became per-launch.
-        return name.startsWith(LOG_FILE_PREFIX) || name.startsWith(LEGACY_LOG_FILE_PREFIX);
+        return LEGACY_LOG_FILE_PATTERN.matcher(name).matches()
+                || LAUNCH_LOG_FILE_PATTERN.matcher(name).matches();
     }
 
     private static boolean deleteQuietly(Path path) {

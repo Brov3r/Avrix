@@ -72,14 +72,14 @@ class MainBranchesTest {
     @DisplayName("Should not initialize logging or run retention when Main is only loaded")
     void shouldNotTouchLogsWhenMainClassIsLoaded() throws Exception {
         Path logDirectory = Files.createDirectories(tempDir.resolve("logs"));
-        Path oldLog = Files.writeString(logDirectory.resolve("avrix-old.log"), "old");
+        Path oldLog = Files.writeString(logDirectory.resolve("avrix-2025-01-01_00-00-00-001.log"), "old");
         Files.setLastModifiedTime(oldLog, FileTime.from(Instant.now().minus(10, ChronoUnit.DAYS)));
 
         runProbe("main", logDirectory);
 
         try (var files = Files.list(logDirectory)) {
             List<String> names = files.map(path -> path.getFileName().toString()).toList();
-            assertThat(names).containsExactly("avrix-old.log");
+            assertThat(names).containsExactly("avrix-2025-01-01_00-00-00-001.log");
         }
         assertThat(Files.readString(oldLog)).isEqualTo("old");
     }

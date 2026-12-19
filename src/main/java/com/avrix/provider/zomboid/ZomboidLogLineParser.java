@@ -33,9 +33,12 @@ public final class ZomboidLogLineParser implements Consumer<String> {
 
     /**
      * Regex pattern to normalize spaces around the '>' arrow in log messages.
+     * <p>
+     * {@code \G} lets the next match start at the end of the previous one, so whitespace consumed after an arrow
+     * still allows an immediately following arrow to match, preserving the old semantics without quadratic scans.
      */
     private static final Pattern SPACES_AROUND_ARROW_PATTERN =
-            Pattern.compile("\\s+>\\s?");
+            Pattern.compile("(?:\\G|(?<!\\s))\\s++>\\s?");
 
     private static final Pattern STACK_FRAME_PATTERN =
             Pattern.compile("[\\w.$/]+\\.[\\w$<>]+\\([^)]*\\)|\\.\\.\\. \\d+ more");

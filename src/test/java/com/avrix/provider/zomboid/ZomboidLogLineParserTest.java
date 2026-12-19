@@ -302,6 +302,15 @@ class ZomboidLogLineParserTest {
     }
 
     @Test
+    @DisplayName("Should preserve arrow whitespace normalization across consecutive matches")
+    void shouldNormalizeConsecutiveArrowsAndSharedWhitespace() {
+        parser.accept("LOG : General >  >leading");
+        parser.accept("LOG : General > a >  >b >> c");
+
+        assertThat(infos).containsExactly(" > leading", "a >  > b > > c");
+    }
+
+    @Test
     @DisplayName("Should preserve non-ASCII message content")
     void shouldPreserveNonAsciiMessage() {
         parser.accept("LOG : General > Привет, мир! 你好");

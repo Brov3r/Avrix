@@ -30,9 +30,9 @@ public class LogRetentionLockedFileTest {
     @Test
     @EnabledOnOs(OS.WINDOWS)
     public void shouldCountExpiredFileWhenDeletionFails() throws Exception {
-        Path locked = log("avrix-locked.log", 60, 10);
-        Path middle = log("avrix-middle.log", 90, 2);
-        Path newest = log("avrix-newest.log", 90, 1);
+        Path locked = log("avrix-2025-01-01_00-00-00-001.log", 60, 10);
+        Path middle = log("avrix-2025-01-01_00-00-00-002.log", 90, 2);
+        Path newest = log("avrix-2025-01-01_00-00-00-003.log", 90, 1);
 
         try (var input = new FileInputStream(locked.toFile())) {
             LogRetention.cleanup(directory, 7, 200);
