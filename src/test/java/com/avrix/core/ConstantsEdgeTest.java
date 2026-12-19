@@ -3,8 +3,11 @@ package com.avrix.core;
 import com.avrix.utils.Constants;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import test.support.IsolatedResourceClassLoader;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -52,7 +55,18 @@ class ConstantsEdgeTest {
         Throwable thrown = catchThrowable(() -> Class.forName(Constants.class.getName(), true, classLoader));
 
         assertThat(thrown).isInstanceOf(ExceptionInInitializerError.class);
-        assertThat(thrown.getCause()).isInstanceOf(java.io.IOException.class);
+        assertThat(thrown.getCause()).isInstanceOf(IOException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"version=1.0.0, projectName", "projectName=Avrix, version"})
+    void shouldIdentifyMissingBuildProperty(String content, String missingKey) {
+        var loader = new IsolatedResourceClassLoader(Constants.class, PROPERTIES_RESOURCE, content, false);
+
+        Throwable thrown = catchThrowable(() -> Class.forName(Constants.class.getName(), true, loader));
+
+        assertThat(thrown).isInstanceOf(ExceptionInInitializerError.class);
+        assertThat(thrown.getCause()).hasMessageContaining(missingKey).hasMessageContaining(PROPERTIES_RESOURCE);
     }
 
     @Test

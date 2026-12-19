@@ -103,6 +103,9 @@ From the repository root, using JDK 25:
 ```
 
 `shadowJar` builds the loader JAR; `check` runs tests, Javadoc validation, and packaged smoke checks, not the game.
+Startup requires the packaged `avrix.properties` with `version` and `projectName` populated by Gradle.
+The `avrix.*` overrides are optional.
+
 See the [quick start](./wiki/en-US/wiki-quick-start.md) for IDE setup; run `.\gradlew.bat benchmark` for benchmarks.
 
 ## 🤝 Contributing

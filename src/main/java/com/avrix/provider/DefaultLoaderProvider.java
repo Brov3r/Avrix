@@ -16,9 +16,8 @@ import java.util.Properties;
 /**
  * Production-ready default implementation of {@link LoaderProvider}.
  * <p>
- * Reads optional {@code avrix.*} overrides from the packaged {@code avrix.properties} resource. The Gradle build
- * replaces the {@code version} and {@code projectName} tokens; the remaining values fall back to {@link Constants}
- * when no override is present. Missing or unreadable resources are handled gracefully.
+ * Reads optional {@code avrix.*} overrides from the packaged {@code avrix.properties} resource.
+ * At startup, {@link Constants} requires a readable copy with {@code version} and {@code projectName}.
  *
  * <p><b>API Note:</b> Instantiated and registered in {@code ServiceManager} during the bootstrap lifecycle phase.
  */
@@ -37,12 +36,12 @@ public final class DefaultLoaderProvider implements LoaderProvider {
     /**
      * Constructs and initializes the loader provider descriptor.
      * <p>
-     * Attempts to read optional build-property overrides from {@code avrix.properties} on the classpath. If the
-     * resource is unavailable or an override is absent, falls back to default constant values defined in
-     * {@link Constants}.
+     * Uses {@link Constants} for absent overrides or when the provider cannot read its own copy of the resource.
      *
      * <p><b>Implementation Note:</b> Initializes an immutable synthetic {@link Metadata} instance representing the
      * loader runtime.
+     *
+     * @throws ExceptionInInitializerError if the required build properties cannot initialize {@link Constants}
      */
     public DefaultLoaderProvider() {
         Properties properties;

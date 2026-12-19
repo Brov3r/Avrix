@@ -4,17 +4,20 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
- * Child-first class loader that isolates a single class and controls one classpath resource lookup.
+ * Child-first class loader that isolates selected classes and controls one classpath resource lookup.
  * <p>
- * The isolated class is redefined from the bytes of its parent-loaded counterpart, while every other class is
+ * Each isolated class is redefined from the bytes of its parent-loaded counterpart, while every other class is
  * delegated to the parent. This makes it possible to exercise static initialization and resource fallback branches
  * without changing the test classpath.
  */
 public final class IsolatedResourceClassLoader extends ClassLoader {
 
     private final String isolatedClassName;
+    private final Set<String> isolatedNames = new HashSet<>();
     private final String resourceName;
     private final String resourceContent;
     private final boolean failOnRead;
@@ -26,15 +29,21 @@ public final class IsolatedResourceClassLoader extends ClassLoader {
      * @param resourceName    exact resource name whose lookup is intercepted (without a leading slash)
      * @param resourceContent resource content to serve, or {@code null} to hide the resource
      * @param failOnRead      whether the resource stream should fail while being read
+     * @param additionalTypes dependencies that must see the same resource during initialization
      */
     public IsolatedResourceClassLoader(
             Class<?> isolatedType,
             String resourceName,
             String resourceContent,
-            boolean failOnRead
+            boolean failOnRead,
+            Class<?>... additionalTypes
     ) {
         super(isolatedType.getClassLoader());
         this.isolatedClassName = isolatedType.getName();
+        isolatedNames.add(isolatedClassName);
+        for (Class<?> type : additionalTypes) {
+            isolatedNames.add(type.getName());
+        }
         this.resourceName = resourceName;
         this.resourceContent = resourceContent;
         this.failOnRead = failOnRead;
@@ -51,7 +60,7 @@ public final class IsolatedResourceClassLoader extends ClassLoader {
     }
 
     /**
-     * Defines the isolated type locally and delegates every other class to the parent.
+     * Defines isolated types locally and delegates every other class to the parent.
      *
      * @param name    binary class name
      * @param resolve whether to resolve the class after loading
@@ -60,7 +69,7 @@ public final class IsolatedResourceClassLoader extends ClassLoader {
      */
     @Override
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-        if (!isolatedClassName.equals(name)) {
+        if (!isolatedNames.contains(name)) {
             return super.loadClass(name, resolve);
         }
 

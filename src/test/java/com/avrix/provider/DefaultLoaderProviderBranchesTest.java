@@ -5,9 +5,12 @@ import com.avrix.core.Environment;
 import com.avrix.utils.Constants;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import test.support.IsolatedResourceClassLoader;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -20,9 +23,22 @@ class DefaultLoaderProviderBranchesTest {
 
     private static final String PROPERTIES_RESOURCE = "avrix.properties";
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("Cold startup requires readable build properties for both the provider and Constants")
+    void shouldRejectUnavailableBuildPropertiesAtStartup(boolean failOnRead) throws Exception {
+        var loader = new IsolatedResourceClassLoader(
+                DefaultLoaderProvider.class, PROPERTIES_RESOURCE, null, failOnRead, Constants.class);
+        Constructor<?> constructor = loader.loadIsolatedClass().getDeclaredConstructor();
+
+        assertThatThrownBy(constructor::newInstance)
+                .isInstanceOf(InvocationTargetException.class)
+                .hasCauseInstanceOf(ExceptionInInitializerError.class);
+    }
+
     @Test
-    @DisplayName("Should fall back to constants when the properties resource is missing")
-    void shouldFallBackWhenPropertiesResourceIsMissing() throws Exception {
+    @DisplayName("Should use parent constants when the provider cannot find its overrides")
+    void shouldUseParentConstantsWhenOverridesAreMissing() throws Exception {
         LoaderProvider provider = isolatedProvider(null, false);
 
         assertThat(provider.getId()).isEqualTo(Constants.LOADER_ID);
@@ -34,8 +50,8 @@ class DefaultLoaderProviderBranchesTest {
     }
 
     @Test
-    @DisplayName("Should fall back to constants when the properties resource is unreadable")
-    void shouldFallBackWhenPropertiesResourceIsUnreadable() throws Exception {
+    @DisplayName("Should use parent constants when the provider cannot read its overrides")
+    void shouldUseParentConstantsWhenOverridesAreUnreadable() throws Exception {
         LoaderProvider provider = isolatedProvider(null, true);
 
         assertThat(provider.getId()).isEqualTo(Constants.LOADER_ID);
