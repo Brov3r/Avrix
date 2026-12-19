@@ -71,6 +71,12 @@ class GameProviderFactoryBranchesTest {
 
     private URLClassLoader serviceIsolatedClassLoader(Path root) throws IOException {
         ClassLoader parent = new ClassLoader(getClass().getClassLoader()) {
+            /**
+             * Hides the parent game provider descriptor from the isolated loader.
+             *
+             * @param name requested resource path
+             * @return the parent resource, or {@code null} for the hidden descriptor or an absent resource
+             */
             @Override
             public URL getResource(String name) {
                 if (serviceResourceName().equals(name)) {
@@ -79,6 +85,13 @@ class GameProviderFactoryBranchesTest {
                 return super.getResource(name);
             }
 
+            /**
+             * Excludes parent game providers from service discovery.
+             *
+             * @param name requested resource path
+             * @return an empty enumeration for provider descriptors or the parent's matching resources
+             * @throws IOException if the parent cannot enumerate resources
+             */
             @Override
             public Enumeration<URL> getResources(String name) throws IOException {
                 if (serviceResourceName().equals(name)) {

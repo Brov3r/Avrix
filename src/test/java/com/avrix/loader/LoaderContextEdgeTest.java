@@ -154,6 +154,13 @@ class LoaderContextEdgeTest {
             super(new URL[0], LoaderContextEdgeTest.class.getClassLoader());
         }
 
+        /**
+         * Records each shutdown attempt and closes the loader unless a failure was configured.
+         *
+         * @throws IOException if requested by the test or if the underlying loader cannot close
+         * @throws RuntimeException if the test configured an unchecked exception
+         * @throws Error if the test configured a shutdown error
+         */
         @Override
         public void close() throws IOException {
             closeCalls++;
@@ -178,14 +185,21 @@ class LoaderContextEdgeTest {
         private int closeCalls;
         private Throwable failure;
 
+        /** Accepts initialization without creating plugin resources. */
         @Override
         public void init() {
         }
 
+        /** Skips plugin discovery for shutdown tests. */
         @Override
         public void loadPlugins() {
         }
 
+        /**
+         * Records each shutdown attempt and wraps the configured failure.
+         *
+         * @throws IllegalStateException if the test supplied a shutdown failure
+         */
         @Override
         public void close() {
             closeCalls++;
@@ -194,15 +208,31 @@ class LoaderContextEdgeTest {
             }
         }
 
+        /**
+         * Accepts a plugin without executing its entrypoints.
+         *
+         * @param container plugin ignored by the fixture
+         */
         @Override
         public void loadPlugin(PluginData container) {
         }
 
+        /**
+         * Reports the plugins managed by this fixture.
+         *
+         * @return an immutable empty registry
+         */
         @Override
         public Map<String, PluginData> getPlugins() {
             return Map.of();
         }
 
+        /**
+         * Preserves the supplied order without dependency resolution.
+         *
+         * @param candidates descriptors in fixture order
+         * @return the original candidate list
+         */
         @Override
         public List<Metadata> resolvePluginLoadOrder(List<Metadata> candidates) {
             return candidates;
@@ -214,64 +244,125 @@ class LoaderContextEdgeTest {
      */
     private static final class StubGameProvider implements GameProvider {
 
+        /** Accepts initialization without changing the process environment. */
         @Override
         public void init() {
         }
 
+        /**
+         * Completes the launch immediately without starting a game.
+         *
+         * @param args command-line arguments ignored by the fixture
+         */
         @Override
         public void launch(String[] args) {
         }
 
+        /**
+         * Reports the arguments retained by the fixture.
+         *
+         * @return a fresh empty array
+         */
         @Override
         public String[] getLaunchArgs() {
             return new String[0];
         }
 
+        /**
+         * Identifies the game in diagnostic messages.
+         *
+         * @return the display name of the test game
+         */
         @Override
         public String getName() {
             return "Test Game";
         }
 
+        /**
+         * Identifies the provider in the loader context.
+         *
+         * @return the stable identifier {@code test-game}
+         */
         @Override
         public String getId() {
             return "test-game";
         }
 
+        /**
+         * Reports authors for the synthetic game descriptor.
+         *
+         * @return an empty list because the fixture has no authors
+         */
         @Override
         public List<String> getAuthors() {
             return List.of();
         }
 
+        /**
+         * Supplies the license for the synthetic game descriptor.
+         *
+         * @return the MIT license identifier
+         */
         @Override
         public String getLicense() {
             return "MIT";
         }
 
+        /**
+         * Reports contact information for the test game.
+         *
+         * @return an empty list because the fixture has no contact links
+         */
         @Override
         public List<String> getContacts() {
             return List.of();
         }
 
+        /**
+         * Provides a fixed semantic version for dependency checks.
+         *
+         * @return the test version {@code 1.0.0}
+         */
         @Override
         public String getNormalizedVersion() {
             return "1.0.0";
         }
 
+        /**
+         * Reports the version before normalization.
+         *
+         * @return the same version as {@link #getNormalizedVersion()}
+         */
         @Override
         public String getRawVersion() {
             return "1.0.0";
         }
 
+        /**
+         * Uses the current directory as the synthetic installation.
+         *
+         * @return a relative path to the working directory
+         */
         @Override
         public Path getLaunchDirectory() {
             return Path.of(".");
         }
 
+        /**
+         * Supplies an entrypoint name without resolving a game class.
+         *
+         * @return the synthetic binary name {@code test.Main}
+         */
         @Override
         public String getEntrypoint() {
             return "test.Main";
         }
 
+        /**
+         * Allows the fixture to represent either runtime environment.
+         *
+         * @return {@link Environment#BOTH} for client and server tests
+         */
         @Override
         public Environment getEnvironment() {
             return Environment.BOTH;

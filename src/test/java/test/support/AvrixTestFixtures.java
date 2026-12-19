@@ -29,6 +29,7 @@ import java.util.jar.Manifest;
  */
 public final class AvrixTestFixtures {
 
+    /** Metadata schema used by the shared plugin descriptors and archives. */
     public static final int SCHEMA = Constants.METADATA_SCHEMA;
 
     private AvrixTestFixtures() {

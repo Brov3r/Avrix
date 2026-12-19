@@ -602,7 +602,7 @@ class KnotClassLoaderEdgeTest {
              *
              * @param url JAR resource address for the connection
              * @return a synthetic JAR connection
-             * @throws MalformedURLException if the address is not a valid JAR URL
+             * @throws IOException if the synthetic connection cannot parse the supplied JAR URL
              */
             @Override
             protected URLConnection openConnection(URL url) throws IOException {
