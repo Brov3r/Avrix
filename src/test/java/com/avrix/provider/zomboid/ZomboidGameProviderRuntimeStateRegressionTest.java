@@ -164,6 +164,41 @@ class ZomboidGameProviderRuntimeStateRegressionTest {
     }
 
     @Test
+    void shouldPrepareGameAndPluginMetadataWithoutRequestingGameClasses() throws Exception {
+        VersionJarFixture.createPatchedGameArchive(directory, 42, 23, 1, "", 7, "abcdef1234");
+        try (KnotClassLoader loader = new KnotClassLoader(new URL[0], ClassLoader.getPlatformClassLoader()) {
+            /**
+             * Guards against early game class resolution, including loads without initialization.
+             *
+             * @param name requested binary name
+             * @param resolve whether to link the class
+             * @return the requested non-game class
+             * @throws ClassNotFoundException if the loader cannot find the class
+             * @throws AssertionError if the provider requests a game class
+             */
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (name.startsWith("zombie.")) {
+                    throw new AssertionError("Premature game class load: " + name);
+                }
+                return super.loadClass(name, resolve);
+            }
+        }) {
+            ZomboidGameProvider provider = new ZomboidGameProvider();
+            try {
+                provider.configure(new String[]{"-cachedir=" + directory.resolve("cache")});
+                provider.init(loader);
+                assertThat(provider.getMetadata().version()).isEqualTo("42.23.1");
+                assertThat(provider.getRawVersion()).isEqualTo("42.23.1 abcdef1234");
+                assertThat(provider.getPluginSources(true)).hasSize(1);
+                provider.createApprovalGate(provider.getCacheRoot(), provider.getEnvironment());
+            } finally {
+                provider.close();
+            }
+        }
+    }
+
+    @Test
     void shouldRejectRebindingWithoutReplacingTheInitializedLoader() throws Exception {
         Path archive = VersionJarFixture.createGameArchive(directory, 42, 1, "", 2, "aaaaaaa");
         try (KnotClassLoader first = new KnotClassLoader(new URL[0], getClass().getClassLoader());

@@ -12,7 +12,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.awt.GraphicsEnvironment;
 import java.io.File;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -272,8 +271,9 @@ class ZomboidGameProviderProcessRegressionTest {
                     }
                     boolean accepted;
                     ZomboidGameProvider provider = new ZomboidGameProvider();
+                    Runnable validate = args[0].startsWith("fallback") ? relativeValidator() : provider::validateLaunch;
                     try {
-                        validate(provider, args[0]);
+                        validate.run();
                         if (args[0].endsWith("three-times")) {
                             Path root = Path.of(System.getProperty("avrix.game.dir"));
                             FileTime modified = Files.getLastModifiedTime(root);
@@ -281,8 +281,8 @@ class ZomboidGameProviderProcessRegressionTest {
                                 modified = FileTime.fromMillis(946684800000L);
                                 Files.setLastModifiedTime(root, modified);
                             }
-                            validate(provider, args[0]);
-                            validate(provider, args[0]);
+                            validate.run();
+                            validate.run();
                             require(Files.getLastModifiedTime(root).equals(modified),
                                     "Unchanged root was modified by repeated verification");
                         }
@@ -357,23 +357,11 @@ class ZomboidGameProviderProcessRegressionTest {
             }
         }
 
-        private static void validate(ZomboidGameProvider provider, String mode) throws Exception {
-            if (!mode.startsWith("fallback")) {
-                provider.validateLaunch();
-                return;
-            }
+        private static Runnable relativeValidator() {
             // Exercise the non-procfs branch even when this test runs on Linux with accessible procfs.
-            Method method = ZomboidGameProvider.class.getDeclaredMethod(
-                    "validateRelativeWorkingDirectory", Path.class, Path.class);
-            method.setAccessible(true);
-            try {
-                method.invoke(provider, Path.of(System.getProperty("avrix.game.dir")), Path.of("").toAbsolutePath());
-            } catch (InvocationTargetException e) {
-                if (e.getCause() instanceof RuntimeException failure) {
-                    throw failure;
-                }
-                throw e;
-            }
+            var validator = new ZomboidWorkingDirectoryValidator();
+            Path root = Path.of(System.getProperty("avrix.game.dir"));
+            return () -> validator.validateRelativeWorkingDirectory(root, Path.of("").toAbsolutePath());
         }
 
         private static void require(boolean condition, String message) {

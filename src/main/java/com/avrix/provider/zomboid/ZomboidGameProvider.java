@@ -5,60 +5,67 @@ import com.avrix.api.PluginApprovalGate;
 import com.avrix.api.PluginSource;
 import com.avrix.core.Environment;
 import com.avrix.core.KnotClassLoader;
-import com.avrix.logger.LineReadingOutputStream;
 import com.avrix.provider.GameVersionInfo;
 import com.avrix.provider.NativeLibraryLocator;
-import com.avrix.utils.FatalErrors;
 import com.avrix.provider.zomboid.approval.ZomboidApprovalFrontend;
 import com.avrix.provider.zomboid.approval.ZomboidConsoleApprovalFrontend;
 import com.avrix.provider.zomboid.approval.ZomboidSwingApprovalFrontend;
+import com.avrix.utils.FatalErrors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.Console;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.PrintStream;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.net.URISyntaxException;
-import java.net.URL;
 import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.security.CodeSource;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
-import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
- * Production-ready Game Provider implementation for Project Zomboid (v42).
- * <p>
- * Manages the entire execution lifecycle of the game process, including bytecode-level version
- * extraction via the Java 25 ClassFile API, automatic native library topology discovery (Windows,
- * Linux, macOS), flat classpath construction, system stream redirection, and high-performance
- * launch execution via {@link MethodHandle}.
- *
- * <p><b>API Note:</b> Must be initialized via {@link #init()} prior to calling {@link #launch(String[])}.
+ * Prepares and launches the Project Zomboid client or dedicated server.
+ * The provider inspects resources without loading game classes until {@link #launch(String[])}.
+ * Call {@link #init(KnotClassLoader)} before launching and {@link #close()} after use.
  */
 public class ZomboidGameProvider implements GameProvider {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ZomboidGameProvider.class);
+    private static final String CLIENT_ENTRYPOINT = "zombie.gameStates.MainScreenState";
+    private static final String SERVER_ENTRYPOINT = "zombie.network.GameServer";
+    private static final String JAVA_LIBRARY_PATH = "java.library.path";
+    private static final String LWJGL_LIBRARY_PATH = "org.lwjgl.librarypath";
+    private static final Map<String, String> BASE_CORE_PROPERTIES = Map.of(
+            "zomboid.steam", "1",
+            "zomboid.znetlog", "1"
+    );
+
+    private final NativeLibraryLocator nativeLibraryLocator = new NativeLibraryLocator();
+    private final ZomboidVersionResolver versionResolver = new ZomboidVersionResolver();
+    private final ZomboidEnvironmentDetector environmentDetector = new ZomboidEnvironmentDetector();
+    private final ZomboidRuntimeMarker runtimeMarker = new ZomboidRuntimeMarker();
+    private final ZomboidWorkingDirectoryValidator workingDirectory = new ZomboidWorkingDirectoryValidator();
+    private final ZomboidStreamRedirector streams = new ZomboidStreamRedirector(LOGGER);
+    private final Map<String, String> originalProperties = new HashMap<>();
+
+    private KnotClassLoader classLoader;
+    private String[] launchArgs = new String[0];
+    private GameVersionInfo resolvedVersion;
+    private Boolean serverEnvironmentDetected;
+    private boolean initialized;
 
     /**
      * Constructs a new Project Zomboid game provider in an uninitialized state.
@@ -105,30 +112,13 @@ public class ZomboidGameProvider implements GameProvider {
         }
     }
 
-    private static final String CLIENT_ENTRYPOINT = "zombie.gameStates.MainScreenState";
-    private static final String SERVER_ENTRYPOINT = "zombie.network.GameServer";
-
-    private static final Map<String, String> BASE_CORE_PROPERTIES = Map.of(
-            "zomboid.steam", "1",
-            "zomboid.znetlog", "1"
-    );
-
-    private final NativeLibraryLocator nativeLibraryLocator = new NativeLibraryLocator();
-    private final ZomboidVersionResolver versionResolver = new ZomboidVersionResolver();
-    private final ZomboidEnvironmentDetector environmentDetector = new ZomboidEnvironmentDetector();
-
-    private final ZomboidRuntimeMarker runtimeMarker = new ZomboidRuntimeMarker();
-    private KnotClassLoader classLoader;
-    private String[] launchArgs = new String[0];
-    private Path verifiedRelativeWorkingDirectory;
-    private Object verifiedRelativeDirectoryKey;
-
     /**
      * Initializes the game environment with the loader classloader.
      *
      * @param classLoader flat classloader used to resolve game classes and attach libraries
      * @throws NullPointerException if {@code classLoader} is null
      * @throws IllegalStateException if an initialized provider is given a different classloader
+     *                               or the selected installation is invalid
      */
     @Override
     public synchronized void init(KnotClassLoader classLoader) {
@@ -139,23 +129,6 @@ public class ZomboidGameProvider implements GameProvider {
         this.classLoader = classLoader;
         init();
     }
-    private String rawVersion;
-    private String normalizedVersion;
-    private GameVersionInfo resolvedVersion;
-
-    private volatile Boolean serverEnvironmentDetected;
-    private volatile boolean initialized = false;
-    private volatile boolean streamsRedirected = false;
-
-    private PrintStream originalOut;
-    private PrintStream originalErr;
-    private PrintStream redirectedOut;
-    private PrintStream redirectedErr;
-    private String originalJavaLibraryPath;
-    private String originalLwjglLibraryPath;
-    private final Map<String, String> originalProviderProperties = new HashMap<>();
-    private final Set<String> absentProviderProperties = new HashSet<>();
-    private boolean systemStateCaptured = false;
 
     /**
      * Initializes the game provider environment,
@@ -164,7 +137,7 @@ public class ZomboidGameProvider implements GameProvider {
      * <p>The JVM must be started in the game directory to resolve relative media and native resources.
      * Initialization does not change the process working directory.
      *
-     * @throws IllegalStateException if no classloader has been provided
+     * @throws IllegalStateException if no classloader has been provided or the selected installation is invalid
      */
     @Override
     public synchronized void init() {
@@ -182,11 +155,12 @@ public class ZomboidGameProvider implements GameProvider {
         Path launchDirectory = getLaunchDirectory();
         validateInstallation(launchDirectory);
 
-        captureSystemState();
+        captureProperty(JAVA_LIBRARY_PATH);
+        captureProperty(LWJGL_LIBRARY_PATH);
         try {
             Map<String, String> providerProperties = getProviderArgs();
             if (!providerProperties.isEmpty()) {
-                captureProviderProperties(providerProperties);
+                providerProperties.keySet().forEach(this::captureProperty);
                 providerProperties.forEach(System::setProperty);
                 LOGGER.debug("Applied {} system properties for [{}]", providerProperties.size(), getId());
             }
@@ -197,10 +171,9 @@ public class ZomboidGameProvider implements GameProvider {
 
                 String combinedNativePath = nativePaths.stream()
                         .map(Path::toString)
-                        .reduce((a, b) -> a + File.pathSeparator + b)
-                        .orElse("");
-                System.setProperty("org.lwjgl.librarypath", appendPath(originalLwjglLibraryPath, combinedNativePath));
-                System.setProperty("java.library.path", appendPath(originalJavaLibraryPath, combinedNativePath));
+                        .collect(Collectors.joining(File.pathSeparator));
+                prependLibraryPath(LWJGL_LIBRARY_PATH, combinedNativePath);
+                prependLibraryPath(JAVA_LIBRARY_PATH, combinedNativePath);
 
                 LOGGER.debug("Registered {} native search path(s) for [{}]", nativePaths.size(), getId());
             }
@@ -214,7 +187,7 @@ public class ZomboidGameProvider implements GameProvider {
                         LOGGER.warn("Failed to attach library JAR [{}] to classpath", jarPath, e);
                     }
                 }
-                LOGGER.debug("Appended {} library JAR(s) to classpath for [{}]", javaLibraries.size(), getId());
+                LOGGER.debug("Processed {} library JAR(s) for [{}]", javaLibraries.size(), getId());
             }
 
             this.initialized = true;
@@ -230,8 +203,9 @@ public class ZomboidGameProvider implements GameProvider {
      * Launches Project Zomboid by resolving and executing the static entrypoint method
      * via {@link MethodHandle} invocations within the context of {@link KnotClassLoader}.
      *
-     * @param args command line arguments passed to the game executable
-     * @throws IllegalStateException if the provider has not been initialized or if execution fails
+     * @param args arguments passed to the game, or {@code null} for an empty argument list
+     * @throws IllegalStateException if initialization is incomplete, the working directory is invalid,
+     *                               or entrypoint resolution or execution fails
      */
     @Override
     public void launch(String[] args) {
@@ -247,7 +221,7 @@ public class ZomboidGameProvider implements GameProvider {
             if (!initialized) {
                 throw new IllegalStateException("Provider must be initialized before launch. Call init() first.");
             }
-            validateWorkingDirectory();
+            workingDirectory.validate(getLaunchDirectory());
 
             this.launchArgs = (args == null) ? new String[0] : args.clone();
             gameArgs = this.launchArgs.clone();
@@ -366,34 +340,32 @@ public class ZomboidGameProvider implements GameProvider {
     }
 
     /**
-     * Extracts and computes a normalized semantic version string compliant with SemVer standards.
+     * Returns the numeric game version used for dependency checks and mod discovery.
      *
-     * @return normalized semantic version string (e.g., {@code "42.20.2"})
+     * @return the major, minor and patch components, or {@code 0.0.0} if the version cannot be determined
      */
     @Override
     public synchronized String getNormalizedVersion() {
-        if (normalizedVersion != null && !normalizedVersion.isBlank()) {
-            return normalizedVersion;
+        if (resolvedVersion == null) {
+            String raw = getRawVersion();
+            // A subclass can supply its own version without populating the bytecode cache.
+            if (resolvedVersion == null) {
+                return versionResolver.resolveNormalizedVersion(raw);
+            }
         }
-
-        getRawVersion();
-        normalizedVersion = resolvedVersion != null
-                ? resolvedVersion.normalized()
-                : versionResolver.resolveNormalizedVersion(rawVersion);
-        return normalizedVersion;
+        return resolvedVersion.normalized();
     }
 
     /**
-     * Inspects game class bytecode via Java 25 ClassFile API to extract accurate raw version tokens.
-     * <p><b>Implementation Note:</b> Reads {@code projectzomboid.jar} directly when possible, so game classes are never
-     * loaded or initialized before launch.
+     * Reads the version from the selected game archive or class resources without loading game classes.
+     * The raw and normalized versions share the same result until {@link #close()}.
      *
-     * @return formatted raw version string containing major, minor, patch, and revision components
+     * @return the version including any suffix and available revision, or {@code 0.0.0} when unavailable
      */
     @Override
     public synchronized String getRawVersion() {
-        if (rawVersion != null && !rawVersion.isBlank()) {
-            return rawVersion;
+        if (resolvedVersion != null) {
+            return resolvedVersion.raw();
         }
 
         Path gameArchive = resolveGameArchive();
@@ -406,8 +378,7 @@ public class ZomboidGameProvider implements GameProvider {
             resolvedVersion = versionResolver.resolve(targetLoader);
         }
 
-        this.rawVersion = resolvedVersion.raw();
-        return rawVersion;
+        return resolvedVersion.raw();
     }
 
     /**
@@ -447,8 +418,8 @@ public class ZomboidGameProvider implements GameProvider {
             );
         }
 
-        if (explicitDir != null && !explicitDir.isBlank()) {
-            Path customPath = Paths.get(explicitDir).toAbsolutePath().normalize();
+        if (explicitDir != null) {
+            Path customPath = Path.of(explicitDir).toAbsolutePath().normalize();
             if (Files.isDirectory(customPath)) {
                 return ZomboidEnvironmentDetector.resolveMacBundleGameRoot(customPath);
             }
@@ -456,13 +427,10 @@ public class ZomboidGameProvider implements GameProvider {
         }
 
         try {
-            CodeSource codeSource = getClass().getProtectionDomain().getCodeSource();
-            if (codeSource == null) {
-                return Paths.get(".").toAbsolutePath().normalize();
+            Path path = currentCodeSourcePath();
+            if (path == null) {
+                return Path.of(".").toAbsolutePath().normalize();
             }
-
-            URL location = codeSource.getLocation();
-            Path path = Paths.get(location.toURI()).toAbsolutePath().normalize();
 
             if (Files.isRegularFile(path)) {
                 Path parent = path.getParent();
@@ -548,7 +516,13 @@ public class ZomboidGameProvider implements GameProvider {
             return List.of();
         }
 
-        Path loaderArchive = currentCodeSourcePath();
+        Path loaderArchive;
+        try {
+            loaderArchive = currentCodeSourcePath();
+        } catch (URISyntaxException e) {
+            LOGGER.debug("Cannot resolve the provider archive for classpath filtering", e);
+            loaderArchive = null;
+        }
         List<Path> discoveredJars = new ArrayList<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(baseDirectory, "*.jar")) {
             for (Path entry : stream) {
@@ -575,17 +549,14 @@ public class ZomboidGameProvider implements GameProvider {
      * Resolves the archive or directory containing the provider implementation.
      *
      * @return normalized code-source path, or {@code null} when unavailable
+     * @throws URISyntaxException if the code source URL is not a valid URI
      */
-    private Path currentCodeSourcePath() {
-        try {
-            CodeSource codeSource = getClass().getProtectionDomain().getCodeSource();
-            if (codeSource == null || codeSource.getLocation() == null) {
-                return null;
-            }
-            return Paths.get(codeSource.getLocation().toURI()).toAbsolutePath().normalize();
-        } catch (URISyntaxException _) {
+    private Path currentCodeSourcePath() throws URISyntaxException {
+        CodeSource codeSource = getClass().getProtectionDomain().getCodeSource();
+        if (codeSource == null || codeSource.getLocation() == null) {
             return null;
         }
+        return Path.of(codeSource.getLocation().toURI()).toAbsolutePath().normalize();
     }
 
     private static boolean isSamePath(Path first, Path second) {
@@ -653,8 +624,8 @@ public class ZomboidGameProvider implements GameProvider {
      * An explicitly selected console frontend for a prompting policy captures the original output before stream
      * redirection.
      *
-     * @param cacheRoot   game cache directory
-     * @param environment active runtime environment
+     * @param cacheRoot   game cache supplied by the loader; approvals are stored under {@link #getConfigRoot()}
+     * @param environment active runtime environment, or {@code null} to use the detected environment
      * @return Workshop approval gate
      */
     @Override
@@ -696,9 +667,7 @@ public class ZomboidGameProvider implements GameProvider {
 
     private boolean isApprovalHeadless() {
         String property = "java.awt.headless";
-        String configured = absentProviderProperties.contains(property)
-                ? null
-                : originalProviderProperties.getOrDefault(property, System.getProperty(property));
+        String configured = originalProperties.getOrDefault(property, System.getProperty(property));
         if (configured != null) {
             return Boolean.parseBoolean(configured);
         }
@@ -789,140 +758,8 @@ public class ZomboidGameProvider implements GameProvider {
      *                               contradicts the selected installation directory
      */
     @Override
-    public void validateLaunch() {
-        validateWorkingDirectory();
-    }
-
-    private synchronized void validateWorkingDirectory() {
-        Path launchDirectory = getLaunchDirectory().toAbsolutePath().normalize();
-        Path workingDirectory = Path.of("").toAbsolutePath().normalize();
-        try {
-            if (!Files.isSameFile(workingDirectory, launchDirectory)) {
-                throw workingDirectoryMismatch(launchDirectory, workingDirectory);
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException("Cannot verify the game working directory: " + launchDirectory, e);
-        }
-
-        if (verifyProcWorkingDirectory(launchDirectory, workingDirectory)) {
-            return;
-        }
-        validateRelativeWorkingDirectory(launchDirectory, workingDirectory);
-    }
-
-    private boolean verifyProcWorkingDirectory(Path launchDirectory, Path workingDirectory) {
-        if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("linux")) {
-            return false;
-        }
-        Path processDirectory = Path.of(File.separator, "proc", "self", "cwd");
-        try {
-            if (Files.isDirectory(processDirectory)) {
-                if (!Files.isSameFile(processDirectory, launchDirectory)) {
-                    throw workingDirectoryMismatch(launchDirectory, workingDirectory);
-                }
-                return true;
-            }
-        } catch (IOException | SecurityException e) {
-            LOGGER.debug("Cannot inspect process working directory through [{}]; using relative IO",
-                    processDirectory, e);
-        }
-        return false;
-    }
-
-    private void validateRelativeWorkingDirectory(Path launchDirectory, Path workingDirectory) {
-        Path resolvedRoot;
-        Object directoryKey;
-        try {
-            resolvedRoot = launchDirectory.toRealPath();
-            directoryKey = Files.readAttributes(resolvedRoot, BasicFileAttributes.class).fileKey();
-        } catch (IOException e) {
-            throw new IllegalStateException("Cannot verify the game working directory: " + launchDirectory, e);
-        }
-        if (resolvedRoot.equals(verifiedRelativeWorkingDirectory)
-                && Objects.equals(directoryKey, verifiedRelativeDirectoryKey)) {
-            return;
-        }
-
-        int checkedFiles = verifyRelativeFiles(resolvedRoot, workingDirectory);
-        verifyOptionalWorkingDirectoryProbe(resolvedRoot, workingDirectory, checkedFiles);
-        verifiedRelativeWorkingDirectory = resolvedRoot;
-        verifiedRelativeDirectoryKey = directoryKey;
-    }
-
-    private int verifyRelativeFiles(Path launchDirectory, Path workingDirectory) {
-        int checkedFiles = 0;
-        try (DirectoryStream<Path> entries = Files.newDirectoryStream(launchDirectory)) {
-            for (Path entry : entries) {
-                if (checkedFiles == 4) {
-                    break;
-                }
-                if (!Files.isRegularFile(entry) || !Files.isReadable(entry)) {
-                    continue;
-                }
-                try (FileInputStream absolute = new FileInputStream(entry.toFile())) {
-                    byte[] expected = absolute.readNBytes(4096);
-                    long expectedSize = absolute.getChannel().size();
-                    // This checks the supported JVM's relative IO behavior, not a portable OS-cwd API.
-                    try (FileInputStream relative = new FileInputStream(entry.getFileName().toString())) {
-                        if (relative.getChannel().size() != expectedSize
-                                || !Arrays.equals(expected, relative.readNBytes(4096))) {
-                            throw workingDirectoryMismatch(launchDirectory, workingDirectory);
-                        }
-                    } catch (IOException e) {
-                        throw new IllegalStateException("Relative Java IO cannot read installation file ["
-                                + entry + "]. Change directory to the game root before starting Java.", e);
-                    }
-                    checkedFiles++;
-                } catch (IOException | SecurityException e) {
-                    LOGGER.debug("Cannot inspect working-directory reference file [{}]", entry, e);
-                }
-            }
-        } catch (IOException | SecurityException e) {
-            LOGGER.debug("Cannot enumerate working-directory reference files in [{}]", launchDirectory, e);
-        }
-        return checkedFiles;
-    }
-
-    private void verifyOptionalWorkingDirectoryProbe(
-            Path launchDirectory, Path workingDirectory, int checkedFiles) {
-        Path probe = null;
-        try {
-            byte[] expected = UUID.randomUUID().toString().getBytes(StandardCharsets.US_ASCII);
-            try {
-                probe = Files.createTempFile(launchDirectory, ".avrix-cwd-", ".tmp");
-                Files.write(probe, expected);
-            } catch (IOException | SecurityException e) {
-                LOGGER.warn("Cannot create optional working-directory probe in [{}]. Continuing after {} relative IO "
-                                + "file check(s); matching samples do not prove directory identity. Verify the actual "
-                                + "process working directory; -Duser.dir does not change it.",
-                        launchDirectory, checkedFiles, e);
-                return;
-            }
-            try (FileInputStream input = new FileInputStream(probe.getFileName().toString())) {
-                if (!Arrays.equals(expected, input.readNBytes(expected.length + 1))) {
-                    throw workingDirectoryMismatch(launchDirectory, workingDirectory);
-                }
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException("Relative Java IO cannot read the working-directory probe for ["
-                    + launchDirectory + "]. Change directory to the game root before starting Java. "
-                    + "Setting user.dir is not sufficient.", e);
-        } finally {
-            if (probe != null) {
-                try {
-                    Files.deleteIfExists(probe);
-                } catch (IOException | SecurityException e) {
-                    LOGGER.warn("Failed to remove working-directory verification file [{}]", probe, e);
-                }
-            }
-        }
-    }
-
-    private static IllegalStateException workingDirectoryMismatch(Path launchDirectory, Path workingDirectory) {
-        return new IllegalStateException("Project Zomboid requires the JVM working directory to be ["
-                + launchDirectory + "]; the NIO default directory is [" + workingDirectory
-                + "]. Change directory to the game root before starting Java, or set the IDE working directory. "
-                + "Setting user.dir or avrix.game.dir does not change the process working directory.");
+    public synchronized void validateLaunch() {
+        workingDirectory.validate(getLaunchDirectory());
     }
 
     /**
@@ -942,59 +779,7 @@ public class ZomboidGameProvider implements GameProvider {
      */
     @Override
     public synchronized void redirectSystemStreamsToLogger() {
-        if (streamsRedirected) {
-            return;
-        }
-
-        LOGGER.info("Redirecting standard output and error streams to Avrix logging subsystem...");
-
-        PrintStream previousOut = System.out;
-        PrintStream previousErr = System.err;
-        Charset charset = producerCharset();
-        PrintStream newOut = null;
-        PrintStream newErr = null;
-        try {
-            newOut = new PrintStream(
-                    new LineReadingOutputStream(ZomboidLogLineParser.forGameOutput(
-                            LOGGER::error,
-                            LOGGER::warn,
-                            LOGGER::info,
-                            LOGGER::debug,
-                            LOGGER::trace,
-                            LOGGER::info
-                    ), charset, false),
-                    true,
-                    charset
-            );
-
-            newErr = new PrintStream(
-                    new LineReadingOutputStream(ZomboidLogLineParser.forGameOutput(
-                            LOGGER::error,
-                            LOGGER::warn,
-                            LOGGER::error,
-                            LOGGER::debug,
-                            LOGGER::trace,
-                            LOGGER::error
-                    ), charset, false),
-                    true,
-                    charset
-            );
-
-            System.setOut(newOut);
-            System.setErr(newErr);
-            this.originalOut = previousOut;
-            this.originalErr = previousErr;
-            this.redirectedOut = newOut;
-            this.redirectedErr = newErr;
-            this.streamsRedirected = true;
-        } catch (Exception e) {
-            closeQuietly(newOut);
-            closeQuietly(newErr);
-            System.setOut(previousOut);
-            System.setErr(previousErr);
-            LOGGER.error("Failed to redirect system IO streams", e);
-            throw new IllegalStateException("Failed to configure stream redirection for: " + getId(), e);
-        }
+        streams.redirect(getId());
     }
 
     /**
@@ -1007,117 +792,30 @@ public class ZomboidGameProvider implements GameProvider {
         restoreSystemState();
         initialized = false;
         serverEnvironmentDetected = null;
-        rawVersion = null;
-        normalizedVersion = null;
         resolvedVersion = null;
         launchArgs = new String[0];
-        verifiedRelativeWorkingDirectory = null;
-        verifiedRelativeDirectoryKey = null;
+        workingDirectory.reset();
     }
 
     private void restoreSystemState() {
         try {
-            restoreSystemStreams();
+            streams.close();
         } catch (RuntimeException e) {
             LOGGER.warn("Failed to restore standard streams", e);
         }
-        restoreProviderProperties();
-        if (!systemStateCaptured) {
-            return;
-        }
-
-        restoreSystemProperty("java.library.path", originalJavaLibraryPath);
-        restoreSystemProperty("org.lwjgl.librarypath", originalLwjglLibraryPath);
-
-        originalJavaLibraryPath = null;
-        originalLwjglLibraryPath = null;
-        systemStateCaptured = false;
-    }
-
-    private void captureSystemState() {
-        if (systemStateCaptured) {
-            return;
-        }
-        originalJavaLibraryPath = System.getProperty("java.library.path");
-        originalLwjglLibraryPath = System.getProperty("org.lwjgl.librarypath");
-        systemStateCaptured = true;
-    }
-
-    private void captureProviderProperties(Map<String, String> properties) {
-        for (String key : properties.keySet()) {
-            captureProviderProperty(key);
-        }
+        originalProperties.forEach(ZomboidGameProvider::restoreSystemProperty);
+        originalProperties.clear();
     }
 
     private void setConfiguredProperty(String key, String value) {
-        captureProviderProperty(key);
+        captureProperty(key);
         System.setProperty(key, value);
     }
 
-    private void captureProviderProperty(String key) {
-        if (originalProviderProperties.containsKey(key) || absentProviderProperties.contains(key)) {
-            return;
-        }
-        String value = System.getProperty(key);
-        if (value == null) {
-            absentProviderProperties.add(key);
-        } else {
-            originalProviderProperties.put(key, value);
-        }
-    }
-
-    private void restoreProviderProperties() {
-        for (String key : absentProviderProperties) {
-            System.clearProperty(key);
-        }
-        originalProviderProperties.forEach(System::setProperty);
-        absentProviderProperties.clear();
-        originalProviderProperties.clear();
-    }
-
-    private void restoreSystemStreams() {
-        if (!streamsRedirected) {
-            return;
-        }
-
-        flushAndClose(redirectedOut);
-        flushAndClose(redirectedErr);
-        redirectedOut = null;
-        redirectedErr = null;
-
-        if (originalOut != null) {
-            System.setOut(originalOut);
-            originalOut.flush();
-        }
-        if (originalErr != null) {
-            System.setErr(originalErr);
-            originalErr.flush();
-        }
-        originalOut = null;
-        originalErr = null;
-        streamsRedirected = false;
-    }
-
-    private static Charset producerCharset() {
-        return Charset.defaultCharset();
-    }
-
-    private static void flushAndClose(PrintStream stream) {
-        if (stream == null) {
-            return;
-        }
-        stream.flush();
-        stream.close();
-    }
-
-    private static void closeQuietly(PrintStream stream) {
-        if (stream == null) {
-            return;
-        }
-        try {
-            stream.close();
-        } catch (RuntimeException _) {
-            // Best-effort cleanup after a failed redirection.
+    private void captureProperty(String key) {
+        // A stored null means the property was absent before the first change.
+        if (!originalProperties.containsKey(key)) {
+            originalProperties.put(key, System.getProperty(key));
         }
     }
 
@@ -1128,11 +826,10 @@ public class ZomboidGameProvider implements GameProvider {
         return (second != null && !second.isBlank()) ? second : null;
     }
 
-    private static String appendPath(String existing, String addition) {
-        if (existing == null || existing.isBlank()) {
-            return addition;
-        }
-        return addition + File.pathSeparator + existing;
+    private void prependLibraryPath(String key, String addition) {
+        String existing = originalProperties.get(key);
+        System.setProperty(key, existing == null || existing.isBlank()
+                ? addition : addition + File.pathSeparator + existing);
     }
 
     private static void restoreSystemProperty(String key, String value) {
