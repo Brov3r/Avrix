@@ -18,20 +18,18 @@
 
 ## ✨ Features
 
-* **Client and Server:** Load Java plugins in Project Zomboid clients and dedicated servers.
-* **Mixins:** Transform game classes with [SpongePowered Mixin](https://github.com/FabricMC/Mixin) and
-  [MixinExtras](https://github.com/LlamaLad7/MixinExtras).
-* **Shared Classloader:** Game and plugin classes share a classloader, making plugin classes visible to one another.
-* **Dependencies:** Avrix checks SemVer constraints and resolves plugin load order from dependencies and ordering rules.
-  Reserved built-ins: `avrix-loader`, `project-zomboid`, and `java` (active JVM, since 2.7.0; e.g. `java: ">=25.0.0"`).
-* **Plugin Sources:** Load local JARs or Java plugins from active Workshop mods, with approval for mod JARs.
-* **Lifecycle and Sides:** Plugins can declare shared or side-specific entrypoints, with initialization and shutdown callbacks.
-* **Services and Lookup:** Register typed services and look up loaded plugins and their versions through the plugin API.
-* **Persistent Data:** Each plugin can request a writable data directory shared by all its entrypoints.
-* **Diagnostics:** Reports identify overlapping plugin classes; redirected stack continuations use `[stack]`.
+Change how Project Zomboid works even when Lua has no hook for it.
+Avrix patches Java classes in memory as they load, leaving the game files untouched.
 
-Requires **Java 25** and **Project Zomboid Build 42**. Windows and Linux are supported;
-macOS launches are experimental and unverified.
+* Change a return value or intercept a single call with [Mixin](https://github.com/FabricMC/Mixin) and [MixinExtras](https://github.com/LlamaLad7/MixinExtras).
+* Ship client and server code in one JAR. Each side runs only the entrypoints you choose.
+* Distribute Java plugins through Steam Workshop or drop a JAR into `plugins/` to test it locally.
+* Choose which Workshop plugins can run. If a JAR changes, its previous approval no longer applies.
+* Declare dependencies in `metadata.yml` and let Avrix check versions and sort the load order.
+* Build on another plugin's API through shared Java services.
+* When plugins ship the same class, the conflict report tells you which copy wins.
+
+Avrix requires Java 25 and Project Zomboid Build 42. It supports Windows and Linux. macOS support is experimental and unverified.
 
 [📚 Documentation](./wiki/wiki-language.md)
 
@@ -75,8 +73,7 @@ servers deny new mod JARs by default. Launch options and logging are covered in 
 
 ## 🔌 Plugin Development
 
-Use **Java 25** and add Avrix as a compile-only dependency in `build.gradle`.
-Replace `vX.Y.Z` with a release tag that supports JitPack, keeping the leading `v`; older tags may not work.
+Use **JDK 25** and add Avrix to `build.gradle`. Replace `vX.Y.Z` with a release tag available on JitPack, including the `v`.
 
 ```groovy
 repositories {
@@ -89,33 +86,9 @@ dependencies {
 }
 ```
 
-Kotlin DSL uses `maven { url = uri("https://jitpack.io") }` and `compileOnly("com.github.Brov3r:Avrix:vX.Y.Z")`.
-The first JitPack request may take longer. Avrix is supplied at runtime; do not bundle or shade it into your plugin.
-
-Both `metadata.yml` formats (schema 1 and schema 2) are supported; metadata must be valid UTF-8, and duplicate
-dependency IDs after normalization are rejected both in YAML and in the Java `Metadata` API.
-
-See the [plugin tutorial](./wiki/en-US/wiki-quick-start.md),
-[Mixin guide](./wiki/en-US/loader/wiki-mixin.md), and [services API guide](./wiki/en-US/loader/wiki-services.md).
-
-Third-party games can integrate Avrix by implementing `GameProvider` and registering
-`META-INF/services/com.avrix.api.GameProvider` on the startup classpath. If several providers are registered,
-select one with `-Davrix.provider=<id>`. The provider supplies additional plugin sources and the approval policy
-through `getPluginSources` and `createApprovalGate`: `GameProvider.createApprovalGate` defaults to `allowAll`, the
-Project Zomboid provider implements its own approval policy, and a manually constructed `DefaultPluginManager`
-without a gate uses `trustedOnly`.
-
-During plugin startup, a reentrant `loadPlugin` call for the same ID records `SKIPPED` for that attempt, while the
-outer attempt completes with its own result. Partial mixin registration requires a restart; a preflight error before
-registration allows a retry. If a scan finds another version of an already directly loaded ID, the active version
-stays loaded: `getLoadResults()` contains a separate `SKIPPED` entry with both versions and a final `LOADED` entry
-for the active version, and dependencies are checked against the active version.
-
-UI helpers under `com.avrix.provider.zomboid.approval.ui` are now internal; the public `ApprovalDialog.show(...)`
-entry point, approval frontend, and approval protocol/settings remain supported. Manual `plugins/` archives do not
-require the approval UI or reading saved approvals. Archive SHA-256 is checked during scanning and again before
-attachment; replacing an archive after its metadata has been read, even a local one, requires a restart. These checks
-are not an atomicity guarantee.
+Follow the [first plugin tutorial](./wiki/en-US/wiki-quick-start.md#-quick-start-plugin-development) to create
+`metadata.yml` and your entrypoint. See also [Mixins](./wiki/en-US/loader/wiki-mixin.md) and
+[Services](./wiki/en-US/loader/wiki-services.md).
 
 ## 🧪 Building
 
