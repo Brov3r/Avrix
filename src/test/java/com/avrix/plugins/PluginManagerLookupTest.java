@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PluginManagerLookupTest {
 
     @TempDir
-    Path tempRoot;
+    private Path tempRoot;
 
     @Nested
     @DisplayName("Default method contracts")

@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class NativeLibraryLocatorRegressionTest {
     @TempDir
-    Path directory;
+    private Path directory;
 
     @Test
     void shouldPrioritizeWindows64ServerNativeDirectoryAndKeepRemainingDirectories() throws Exception {

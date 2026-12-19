@@ -28,7 +28,7 @@ class PluginDataBranchesTest {
     private static final int SCHEMA = Constants.METADATA_SCHEMA;
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private Metadata metadata;
     private Path pluginJar;

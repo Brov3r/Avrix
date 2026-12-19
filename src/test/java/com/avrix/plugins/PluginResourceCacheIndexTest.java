@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class PluginResourceCacheIndexTest {
     @TempDir
-    Path root;
+    private Path root;
 
     @Test
     void shouldPreserveJarOrderAndExcludeDirectoriesFromMembership() throws IOException {

@@ -285,6 +285,7 @@ public class PackagedRuntimeSmokeTest {
          * Initializes the packaged runtime against a synthetic installation without launching game code.
          *
          * @param args path to the synthetic plugin archive containing the target and mixin
+         * @throws IllegalStateException if the packaged version, translations, discovery, or mixin output is invalid
          * @throws Exception if the target cannot be loaded or invoked from its plugin archive
          */
         public static void main(String[] args) throws Exception {

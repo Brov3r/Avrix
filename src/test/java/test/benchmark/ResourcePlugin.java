@@ -16,7 +16,13 @@ import java.nio.charset.StandardCharsets;
  */
 public class ResourcePlugin implements Plugin {
 
-    /** {@inheritDoc} */
+    /**
+     * Initializes the generated resource plugin and records the resource payload size.
+     *
+     * @param pluginData plugin metadata and resources provided by the loader
+     * @throws IllegalStateException if required resources are missing or assets cannot be listed
+     * @throws UncheckedIOException if a required plugin resource cannot be read
+     */
     @Override
     public void onInitialize(PluginData pluginData) {
         try {

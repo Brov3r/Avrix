@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 @Isolated("Temporarily changes the native locator logger")
 class NativeLibraryLocatorDiagnosticsTest {
     @TempDir
-    Path directory;
+    private Path directory;
 
     @Test
     void shouldReportEnumerationFailureWhileKeepingAlreadyDiscoveredPaths() throws Exception {

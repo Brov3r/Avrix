@@ -123,7 +123,7 @@ public class ApprovalStoreConcurrencyTest {
             awaitChildrenReady(directory, children, 20);
             try (FileChannel lockChannel = FileChannel.open(directory.resolve("plugin-approvals.lock"),
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-                 FileLock lock = lockChannel.lock()) {
+                    FileLock lock = lockChannel.lock()) {
                 assertThat(lock.isValid()).isTrue();
                 Files.createFile(directory.resolve("save"));
                 awaitChildrenReady(directory, children, 5, "attempt-");
@@ -139,7 +139,8 @@ public class ApprovalStoreConcurrencyTest {
             for (int index = 0; index < children.size(); index++) {
                 Process child = children.get(index);
                 assertThat(child.waitFor(10, TimeUnit.SECONDS)).isTrue();
-                assertThat(child.exitValue()).withFailMessage(Files.readString(directory.resolve("child-" + (index + 1) + ".txt")))
+                assertThat(child.exitValue()).withFailMessage(
+                        Files.readString(directory.resolve("child-" + (index + 1) + ".txt")))
                         .isZero();
             }
             assertSaved(directory, 2);
@@ -253,7 +254,8 @@ public class ApprovalStoreConcurrencyTest {
         }
         var reload = new ZomboidPluginApprovalGate(root, Environment.CLIENT, "deny-new", null);
         for (int index = 1; index <= count; index++) {
-            var archive = new PluginArchive(root.resolve("plugin-" + index + ".jar").toFile(), "mod", "Mod", "mod", Map.of(), false);
+            var archive = new PluginArchive(root.resolve("plugin-" + index + ".jar").toFile(),
+                    "mod", "Mod", "mod", Map.of(), false);
             assertThat(reload.evaluate(archive, null, hash(index)))
                     .isEqualTo(index % 2 == 1 ? PluginApprovalGate.Status.APPROVED : PluginApprovalGate.Status.DENIED);
         }
@@ -338,6 +340,7 @@ public class ApprovalStoreConcurrencyTest {
          *
          * @param args store directory and writer index
          * @throws Exception if coordination or store IO fails
+         * @throws IllegalStateException if the parent does not release the writers or hold the store lock
          */
         public static void main(String[] args) throws Exception {
             Path root = Path.of(args[0]);
@@ -354,7 +357,7 @@ public class ApprovalStoreConcurrencyTest {
             }
             try (FileChannel probeChannel = FileChannel.open(root.resolve("plugin-approvals.lock"),
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-                 FileLock probe = probeChannel.tryLock()) {
+                    FileLock probe = probeChannel.tryLock()) {
                 if (probe != null) {
                     throw new IllegalStateException("Parent must hold the shared OS store lock");
                 }

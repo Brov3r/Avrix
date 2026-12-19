@@ -28,6 +28,7 @@ public final class BenchmarkRuntime {
      *
      * @param pluginId plugin identifier
      * @param bytes    number of resource bytes consumed by the plugin
+     * @throws IllegalStateException if the plugin ID is null or blank, or the byte count is not positive
      */
     public static void recordResource(String pluginId, long bytes) {
         if (pluginId == null || pluginId.isBlank()) {
@@ -46,6 +47,8 @@ public final class BenchmarkRuntime {
      * @param pluginId    plugin identifier
      * @param targetClass transformed target class name
      * @param traceSize   number of recorded target method invocations
+     * @throws IllegalStateException if the plugin ID or target class is null or blank, or the trace size
+     *                               is not positive
      */
     public static void recordMixin(String pluginId, String targetClass, int traceSize) {
         if (pluginId == null || pluginId.isBlank()) {
@@ -68,6 +71,8 @@ public final class BenchmarkRuntime {
      * @param resourceBytes  number of resource bytes consumed by the plugin
      * @param selfTraceSize  number of trace entries produced by the plugin's own transformed class
      * @param gameTraceSize  number of trace entries produced by the transformed game target
+     * @throws IllegalStateException if the plugin ID is null or blank, the byte count is not positive,
+     *                               or either trace contains fewer than two entries
      */
     public static void recordRealWorld(String pluginId, long resourceBytes, int selfTraceSize, int gameTraceSize) {
         if (pluginId == null || pluginId.isBlank()) {

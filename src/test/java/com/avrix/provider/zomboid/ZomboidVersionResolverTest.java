@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ZomboidVersionResolverTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should normalize raw semantic versions")

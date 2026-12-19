@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PluginDataEqualityTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Descriptors with different paths and icons but equal ID and version are equal")

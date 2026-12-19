@@ -28,7 +28,8 @@ public class KnotClassLoaderManifestClasspathTest {
      * Verifies all registration overloads, including pre-collected empty entry lists.
      *
      * @param mode registration overload to exercise
-     * @throws IOException if fixture archives cannot be written or closed
+     * @throws IOException              if fixture archives cannot be written or closed
+     * @throws IllegalArgumentException if the supplied registration mode is unknown
      */
     @ParameterizedTest
     @ValueSource(ints = {0, 1, 2, 3})
@@ -39,7 +40,7 @@ public class KnotClassLoaderManifestClasspathTest {
         URL[] urls = {first.toUri().toURL(), last.toUri().toURL()};
 
         try (var standard = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader());
-             var loader = new KnotClassLoader(new URL[0], getClass().getClassLoader())) {
+                var loader = new KnotClassLoader(new URL[0], getClass().getClassLoader())) {
             switch (mode) {
                 case 0 -> loader.addURL(urls[0]);
                 case 1 -> loader.addURL(urls[0], true, List.of());

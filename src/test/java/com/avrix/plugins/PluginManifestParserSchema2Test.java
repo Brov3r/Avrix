@@ -27,7 +27,7 @@ class PluginManifestParserSchema2Test {
     private final PluginManifestParser parser = new PluginManifestParser();
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should parse all entrypoint and mixin sides from a schema-2 manifest")

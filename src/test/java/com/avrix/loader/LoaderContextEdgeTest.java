@@ -95,7 +95,8 @@ class LoaderContextEdgeTest {
         CountingClassLoader classLoader = new CountingClassLoader();
         SimulatedVmFailure fatal = new SimulatedVmFailure();
         classLoader.uncheckedFailure = fatal;
-        LoaderContext context = new LoaderContext(classLoader, new StubGameProvider(), null, new RecordingPluginManager());
+        LoaderContext context = new LoaderContext(classLoader, new StubGameProvider(), null,
+                new RecordingPluginManager());
 
         assertThatThrownBy(context::close).isSameAs(fatal);
     }
@@ -105,7 +106,8 @@ class LoaderContextEdgeTest {
     void shouldTolerateClassLoaderCloseFailure() {
         CountingClassLoader classLoader = new CountingClassLoader();
         classLoader.failure = new IOException("classloader shutdown failure");
-        LoaderContext context = new LoaderContext(classLoader, new StubGameProvider(), null, new RecordingPluginManager());
+        LoaderContext context = new LoaderContext(classLoader, new StubGameProvider(), null,
+                new RecordingPluginManager());
 
         assertThatCode(context::close).doesNotThrowAnyException();
 
@@ -131,7 +133,8 @@ class LoaderContextEdgeTest {
     void shouldTolerateAlreadyClosedClassLoader() throws IOException {
         CountingClassLoader classLoader = new CountingClassLoader();
         classLoader.close();
-        LoaderContext context = new LoaderContext(classLoader, new StubGameProvider(), null, new RecordingPluginManager());
+        LoaderContext context = new LoaderContext(classLoader, new StubGameProvider(), null,
+                new RecordingPluginManager());
 
         assertThatCode(context::close).doesNotThrowAnyException();
 

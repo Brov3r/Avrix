@@ -47,7 +47,7 @@ class DefaultPluginManagerBranchesTest {
     private static final int SCHEMA = Constants.METADATA_SCHEMA;
 
     @TempDir
-    Path tempRoot;
+    private Path tempRoot;
 
     private final MixinRegistrar mixinRegistrar = mixinClass -> {
     };

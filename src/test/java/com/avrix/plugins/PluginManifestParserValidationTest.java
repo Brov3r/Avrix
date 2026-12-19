@@ -35,7 +35,7 @@ class PluginManifestParserValidationTest {
     private final PluginManifestParser strictParser = new PluginManifestParser(true);
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should warn about unknown top-level keys in every validation mode")

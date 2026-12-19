@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class DefaultPluginManagerStorageSafetyTest {
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private KnotClassLoader classLoader;
     private DefaultPluginManager manager;

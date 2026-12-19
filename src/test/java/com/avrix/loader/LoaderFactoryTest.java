@@ -61,7 +61,7 @@ class LoaderFactoryTest {
     private static final String MODE_CLOSE_UNREGISTERS = "close-unregisters";
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private ClassLoader originalContextClassLoader;
     private String originalCacheDirectory;
@@ -243,7 +243,7 @@ class LoaderFactoryTest {
         LoaderProvider loaderProvider = ServiceManager.get(LoaderProvider.class);
 
         boolean contextClassLoaderIsKnot = Thread.currentThread().getContextClassLoader() == classLoader;
-        int initCalls = TestGameProvider.initCalls;
+        int initCalls = TestGameProvider.getInitCalls();
 
         try {
             context.initialize();
@@ -252,8 +252,9 @@ class LoaderFactoryTest {
             context.redirectSystemStreams();
             context.launch(new String[]{"-game"});
 
-            String launchArg = TestGameProvider.lastLaunchArgs.length > 0
-                    ? TestGameProvider.lastLaunchArgs[0]
+            String[] lastLaunchArgs = TestGameProvider.getLastLaunchArgs();
+            String launchArg = lastLaunchArgs.length > 0
+                    ? lastLaunchArgs[0]
                     : null;
             String gameName = context.getGameName();
 
@@ -263,8 +264,8 @@ class LoaderFactoryTest {
 
             return new ScenarioResult(
                     initCalls,
-                    TestGameProvider.redirectCalls,
-                    TestGameProvider.launchCalls,
+                    TestGameProvider.getRedirectCalls(),
+                    TestGameProvider.getLaunchCalls(),
                     launchArg,
                     gameName,
                     contextClassLoaderIsKnot,
@@ -540,6 +541,7 @@ class LoaderFactoryTest {
          * Runs the requested loader scenario and writes its result.
          *
          * @param args scenario mode, result file path, and mode-specific parameters
+         * @throws IllegalArgumentException if the scenario mode is missing or unknown
          * @throws Exception if the scenario or result serialization fails
          */
         public static void main(String[] args) throws Exception {
@@ -577,7 +579,7 @@ class LoaderFactoryTest {
 
             ServiceManager.clear();
             TestGameProvider.reset();
-            TestGameProvider.launchDirectory = gameRoot;
+            TestGameProvider.setLaunchDirectory(gameRoot);
 
             LoaderConfig config = new LoaderConfig(
                     relativePluginsDirectory,
@@ -606,7 +608,7 @@ class LoaderFactoryTest {
 
             ServiceManager.clear();
             TestGameProvider.reset();
-            TestGameProvider.failInit = true;
+            TestGameProvider.setFailInit(true);
             ClassLoader previousContextClassLoader = Thread.currentThread().getContextClassLoader();
 
             LoaderConfig config = new LoaderConfig(
@@ -633,7 +635,7 @@ class LoaderFactoryTest {
             result.setProperty("contextClassLoaderRestored", Boolean.toString(
                     Thread.currentThread().getContextClassLoader() == previousContextClassLoader
             ));
-            result.setProperty("closeCalls", Integer.toString(TestGameProvider.closeCalls));
+            result.setProperty("closeCalls", Integer.toString(TestGameProvider.getCloseCalls()));
             return result;
         }
 
@@ -643,7 +645,7 @@ class LoaderFactoryTest {
 
             ServiceManager.clear();
             TestGameProvider.reset();
-            TestGameProvider.environment = Environment.CLIENT;
+            TestGameProvider.setEnvironment(Environment.CLIENT);
 
             LoaderConfig config = new LoaderConfig(
                     pluginsDirectory,
@@ -661,8 +663,10 @@ class LoaderFactoryTest {
             try {
                 context.initialize();
                 PluginManager pluginManager = ServiceManager.get(PluginManager.class);
-                result.setProperty("clientLoaded", Boolean.toString(pluginManager.getPlugins().containsKey("client-mod")));
-                result.setProperty("serverLoaded", Boolean.toString(pluginManager.getPlugins().containsKey("server-mod")));
+                boolean clientLoaded = pluginManager.getPlugins().containsKey("client-mod");
+                boolean serverLoaded = pluginManager.getPlugins().containsKey("server-mod");
+                result.setProperty("clientLoaded", Boolean.toString(clientLoaded));
+                result.setProperty("serverLoaded", Boolean.toString(serverLoaded));
                 result.setProperty("loadedPlugins", String.join(",", pluginManager.getPlugins().keySet().stream()
                         .sorted()
                         .toList()));
@@ -697,8 +701,10 @@ class LoaderFactoryTest {
             result.setProperty("registeredTypes", registeredTypeNames());
             result.setProperty("knotRegistered", Boolean.toString(ServiceManager.contains(KnotClassLoader.class)));
             result.setProperty("gameProviderRegistered", Boolean.toString(ServiceManager.contains(GameProvider.class)));
-            result.setProperty("loaderProviderRegistered", Boolean.toString(ServiceManager.contains(LoaderProvider.class)));
-            result.setProperty("pluginManagerRegistered", Boolean.toString(ServiceManager.contains(PluginManager.class)));
+            boolean loaderProviderRegistered = ServiceManager.contains(LoaderProvider.class);
+            boolean pluginManagerRegistered = ServiceManager.contains(PluginManager.class);
+            result.setProperty("loaderProviderRegistered", Boolean.toString(loaderProviderRegistered));
+            result.setProperty("pluginManagerRegistered", Boolean.toString(pluginManagerRegistered));
             return result;
         }
 

@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class DefaultPluginManagerFailureLoggingTest {
     @TempDir
-    Path root;
+    private Path root;
 
     @ParameterizedTest
     @ValueSource(strings = {"attach", "prepare", "initialize"})
@@ -100,12 +100,12 @@ class DefaultPluginManagerFailureLoggingTest {
             for (String id : List.of("alpha", "beta")) {
                 String declarations = "prepare".equals(phase) ? "mixins: [regression.Mixin]\n"
                         : "initialize".equals(phase) ? "entrypoint: regression.Failure\n" : "";
-                jar(state.directory.resolve(id + ".jar"), id, "1.0.0", declarations,
+                jar(state.directory().resolve(id + ".jar"), id, "1.0.0", declarations,
                         "initialize".equals(phase)
                                 ? Map.of("regression/Failure.class", failingEntrypoint()) : Map.of());
             }
 
-            state.manager.loadPlugins();
+            state.manager().loadPlugins();
 
             String reason = switch (phase) {
                 case "attach" -> "Regression attachment failed";

@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 class DefaultPluginManagerDirectLoadTest {
 
     @TempDir
-    Path tempRoot;
+    private Path tempRoot;
 
     private final List<String> registeredMixins = new ArrayList<>();
 

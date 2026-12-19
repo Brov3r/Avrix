@@ -11,7 +11,23 @@ public class PluginAEntrypoint implements Plugin {
     /**
      * Captures the result of the entrypoint execution for assertions.
      */
-    public static String executionResult;
+    private static String executionResult;
+
+    /**
+     * Returns the result captured by the entrypoint execution.
+     *
+     * @return the captured execution result, or {@code null} when the entrypoint has not run
+     */
+    public static String getExecutionResult() {
+        return executionResult;
+    }
+
+    /**
+     * Clears the captured execution result.
+     */
+    public static void resetExecutionResult() {
+        executionResult = null;
+    }
 
     /**
      * Captures the service result to verify cross-plugin mixin interception.

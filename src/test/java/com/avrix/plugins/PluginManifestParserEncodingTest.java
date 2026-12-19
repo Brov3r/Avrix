@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PluginManifestParserEncodingTest {
 
     @TempDir
-    Path directory;
+    private Path directory;
 
     @ParameterizedTest
     @MethodSource("modes")
@@ -133,9 +133,21 @@ class PluginManifestParserEncodingTest {
     }
 
     private enum Source {
+        /**
+         * Standalone YAML manifest read from a file.
+         */
         YAML,
+        /**
+         * Manifest stored in a JAR archive and read through a path-based API.
+         */
         JAR,
+        /**
+         * Manifest stored in a JAR archive and read through the legacy file-based API.
+         */
         LEGACY_JAR,
+        /**
+         * Manifest stored in a JAR archive and read with class entries indexed.
+         */
         INDEXED_JAR
     }
 }

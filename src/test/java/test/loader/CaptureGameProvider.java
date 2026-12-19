@@ -41,6 +41,8 @@ public final class CaptureGameProvider extends TestGameProvider {
 
     /**
      * Redirects standard output to the file named by {@link #REDIRECT_FILE_PROPERTY}.
+     *
+     * @throws IllegalStateException if the output file property is missing or cannot be opened
      */
     @Override
     public void redirectSystemStreamsToLogger() {

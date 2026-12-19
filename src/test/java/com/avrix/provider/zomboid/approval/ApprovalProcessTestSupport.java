@@ -76,8 +76,8 @@ final class ApprovalProcessTestSupport {
     static void stop(Process child) throws Exception {
         boolean interrupted = Thread.interrupted();
         try (var stdin = child.getOutputStream();
-             var stdout = child.getInputStream();
-             var stderr = child.getErrorStream()) {
+                var stdout = child.getInputStream();
+                var stderr = child.getErrorStream()) {
             if (child.isAlive()) {
                 child.destroyForcibly();
             }

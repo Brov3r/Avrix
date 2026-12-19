@@ -84,8 +84,8 @@ public class PluginDependencyFailureIntegrationTest {
 
         try (var loader = new KnotClassLoader(new URL[0], getClass().getClassLoader())) {
             var manager = manager(loader, false, name -> {
-                 registered.add(name);
-                 throw new IllegalStateException("Broken mixin");
+                registered.add(name);
+                throw new IllegalStateException("Broken mixin");
             });
             manager.init();
             assertThatThrownBy(manager::loadPlugins).isInstanceOf(IllegalStateException.class)

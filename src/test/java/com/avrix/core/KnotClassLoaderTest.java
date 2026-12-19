@@ -28,7 +28,7 @@ class KnotClassLoaderTest {
     private static final ClassLoader PARENT = KnotClassLoaderTest.class.getClassLoader();
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should construct with the default classloading policy")

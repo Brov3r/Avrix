@@ -41,7 +41,7 @@ class KnotClassLoaderCodeSignersTest {
     private static final String PROBE_RESOURCE = ProbeClass.class.getName().replace('.', '/') + ".class";
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("KnotClassLoader preserves code signers like a standard URLClassLoader")

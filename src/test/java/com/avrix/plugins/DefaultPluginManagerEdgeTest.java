@@ -55,7 +55,7 @@ class DefaultPluginManagerEdgeTest {
     private final List<DefaultPluginManager> managers = new ArrayList<>();
 
     @TempDir
-    Path tempRoot;
+    private Path tempRoot;
 
     private final MixinRegistrar mixinRegistrar = mixinClass -> {
     };
@@ -378,7 +378,7 @@ class DefaultPluginManagerEdgeTest {
             initializationProbe = () -> awaitRelease(entered, release);
 
             try (ExecutorService loader = executor(1);
-                 ExecutorService closer = executor(1)) {
+                    ExecutorService closer = executor(1)) {
                 Future<?> loadFuture = loader.submit(() -> {
                     manager.loadPlugin(container);
                     return null;
@@ -587,7 +587,8 @@ class DefaultPluginManagerEdgeTest {
      * @param classes     classes to copy into the archive
      * @throws IOException if the archive cannot be written
      */
-    private void createPluginJar(Path destination, String id, String entrypoint, Class<?>... classes) throws IOException {
+    private void createPluginJar(Path destination, String id, String entrypoint, Class<?>... classes)
+            throws IOException {
         Files.createDirectories(destination.getParent());
 
         try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(destination))) {

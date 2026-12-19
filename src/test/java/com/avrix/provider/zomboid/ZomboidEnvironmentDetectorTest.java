@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ZomboidEnvironmentDetectorTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private String previousEnvironment;
 

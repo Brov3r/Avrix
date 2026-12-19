@@ -34,7 +34,7 @@ class CompositeClassProviderConcurrencyTest {
     private static final String RESOURCE_PATH = CLASS_NAME.replace('.', '/') + ".class";
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should not publish bytes read from a replaced class loader into the refreshed cache")
@@ -50,8 +50,8 @@ class CompositeClassProviderConcurrencyTest {
         ExecutorService executor = Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
         try (KnotClassLoader firstLoader = new BlockingKnotClassLoader(
                 new URL[]{firstDirectory.toUri().toURL()}, PARENT, RESOURCE_PATH, readStarted, releaseRead);
-             KnotClassLoader secondLoader = new KnotClassLoader(
-                     new URL[]{secondDirectory.toUri().toURL()}, PARENT)) {
+                KnotClassLoader secondLoader = new KnotClassLoader(
+                        new URL[]{secondDirectory.toUri().toURL()}, PARENT)) {
             activeLoader.set(firstLoader);
             CompositeClassProvider provider = new CompositeClassProvider(activeLoader::get);
 

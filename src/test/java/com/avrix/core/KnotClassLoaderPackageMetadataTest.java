@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class KnotClassLoaderPackageMetadataTest {
 
     @TempDir
-    Path directory;
+    private Path directory;
 
     @Test
     void shouldPreserveMainAttributesAndPackageOverrides() throws Exception {
@@ -50,7 +50,7 @@ class KnotClassLoaderPackageMetadataTest {
         URL url = jar("metadata.jar", manifest, "loading.metadata.Probe").toUri().toURL();
 
         try (URLClassLoader standard = new URLClassLoader(new URL[]{url}, ClassLoader.getPlatformClassLoader());
-             KnotClassLoader loader = new KnotClassLoader(new URL[]{url}, ClassLoader.getPlatformClassLoader())) {
+                KnotClassLoader loader = new KnotClassLoader(new URL[]{url}, ClassLoader.getPlatformClassLoader())) {
             Package expected = standard.loadClass("loading.metadata.Probe").getPackage();
             Package actual = loader.loadClass("loading.metadata.Probe").getPackage();
             assertThat(actual.getSpecificationTitle()).isEqualTo(expected.getSpecificationTitle());

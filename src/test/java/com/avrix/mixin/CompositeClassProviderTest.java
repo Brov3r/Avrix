@@ -35,7 +35,7 @@ class CompositeClassProviderTest {
     private static final ClassLoader PARENT = CompositeClassProviderTest.class.getClassLoader();
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     void shouldUseLoaderJarCacheForBoundLocalClassOnlyWhileOpen() throws Exception {
@@ -250,7 +250,7 @@ class CompositeClassProviderTest {
         createJar(localJar, Map.of(resource, new byte[]{1, 2, 3}));
 
         try (var parent = new URLClassLoader(new URL[]{parentJar.toUri().toURL()}, PARENT);
-             var loader = new KnotClassLoader(new URL[]{localJar.toUri().toURL()}, parent)) {
+                var loader = new KnotClassLoader(new URL[]{localJar.toUri().toURL()}, parent)) {
             var provider = new CompositeClassProvider(loader);
             assertThat(loader.loadClass(name).getClassLoader()).isSameAs(parent);
             assertThat(provider.getClass(name)).isEqualTo(parentBytes);
@@ -275,7 +275,7 @@ class CompositeClassProviderTest {
         createJar(localJar, Map.of(localName.replace('.', '/') + ".class", localBytes));
 
         try (var parent = new URLClassLoader(new URL[]{parentJar.toUri().toURL()}, PARENT);
-             var loader = new KnotClassLoader(new URL[]{localJar.toUri().toURL()}, parent)) {
+                var loader = new KnotClassLoader(new URL[]{localJar.toUri().toURL()}, parent)) {
             var provider = new CompositeClassProvider(loader);
             assertThat(loader.loadClass(localName).getClassLoader()).isSameAs(loader);
             assertThat(loader.loadClass(parentName).getClassLoader()).isSameAs(parent);

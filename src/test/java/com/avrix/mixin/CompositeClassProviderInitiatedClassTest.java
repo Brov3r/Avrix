@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CompositeClassProviderInitiatedClassTest {
 
     @TempDir
-    Path directory;
+    private Path directory;
 
     @Test
     void shouldKeepInitiatedParentDefinitionAfterLocalClasspathAddition() throws Exception {
@@ -30,7 +30,7 @@ class CompositeClassProviderInitiatedClassTest {
         Path localRoot = write("local", name, localBytes);
         try (URLClassLoader parent = new URLClassLoader(
                 new URL[]{parentRoot.toUri().toURL()}, ClassLoader.getPlatformClassLoader());
-             KnotClassLoader loader = new KnotClassLoader(new URL[0], parent)) {
+                KnotClassLoader loader = new KnotClassLoader(new URL[0], parent)) {
             CompositeClassProvider warm = new CompositeClassProvider(loader);
             assertThat(warm.getClass(name)).isEqualTo(parentBytes);
             Class<?> actual = Class.forName(name, false, loader);
@@ -42,7 +42,8 @@ class CompositeClassProviderInitiatedClassTest {
             assertThat(new CompositeClassProvider(loader).getClassNode(name).fields)
                     .extracting(field -> field.name).containsExactly("PARENT_FIELD");
             assertThat(loader.getResource(resource(name))).isEqualTo(parent.getResource(resource(name)));
-            assertThat(loader.findResource(resource(name))).isEqualTo(localRoot.resolve(resource(name)).toUri().toURL());
+            assertThat(loader.findResource(resource(name)))
+                    .isEqualTo(localRoot.resolve(resource(name)).toUri().toURL());
         }
     }
 
@@ -55,7 +56,7 @@ class CompositeClassProviderInitiatedClassTest {
         Path localRoot = write("local", name, localBytes);
         try (URLClassLoader parent = new URLClassLoader(
                 new URL[]{parentRoot.toUri().toURL()}, ClassLoader.getPlatformClassLoader());
-             KnotClassLoader loader = new KnotClassLoader(new URL[]{localRoot.toUri().toURL()}, parent)) {
+                KnotClassLoader loader = new KnotClassLoader(new URL[]{localRoot.toUri().toURL()}, parent)) {
             CompositeClassProvider provider = new CompositeClassProvider(loader);
             assertThat(provider.getClass(name)).isEqualTo(localBytes);
             assertThat(Class.forName(name, false, loader).getClassLoader()).isSameAs(loader);

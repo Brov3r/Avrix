@@ -43,7 +43,7 @@ import static org.assertj.core.groups.Tuple.tuple;
 class PendingApprovalRetryTest {
 
     @TempDir
-    Path tempRoot;
+    private Path tempRoot;
 
     private final MixinRegistrar mixinRegistrar = mixinName -> {
     };

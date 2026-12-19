@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class KnotClassLoaderDeferredClasslessTest {
 
     @TempDir
-    Path directory;
+    private Path directory;
 
     @ParameterizedTest
     @ValueSource(ints = {0, 1, 2})

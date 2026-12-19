@@ -19,40 +19,114 @@ public class TestGameProvider implements GameProvider {
     /**
      * Number of {@link #init()} invocations.
      */
-    public static volatile int initCalls;
+    private static volatile int initCalls;
 
     /**
      * Number of {@link #launch(String[])} invocations.
      */
-    public static volatile int launchCalls;
+    private static volatile int launchCalls;
 
     /**
      * Number of {@link #redirectSystemStreamsToLogger()} invocations.
      */
-    public static volatile int redirectCalls;
+    private static volatile int redirectCalls;
 
     /**
      * Number of {@link #close()} invocations.
      */
-    public static volatile int closeCalls;
+    private static volatile int closeCalls;
 
     /**
      * Whether {@link #init()} should fail with a simulated error.
      */
-    public static volatile boolean failInit;
+    private static volatile boolean failInit;
 
     /**
      * Environment reported by this provider.
      */
-    public static volatile Environment environment = Environment.BOTH;
+    private static volatile Environment environment = Environment.BOTH;
 
-    /** Game root used when resolving relative loader paths. */
-    public static volatile Path launchDirectory = Path.of(".");
+    /**
+     * Game root used when resolving relative loader paths.
+     */
+    private static volatile Path launchDirectory = Path.of(".");
 
     /**
      * Arguments captured by the most recent {@link #launch(String[])} call.
      */
-    public static volatile String[] lastLaunchArgs = new String[0];
+    private static volatile String[] lastLaunchArgs = new String[0];
+
+    /**
+     * Returns the recorded number of successful initialization calls.
+     *
+     * @return number of {@link #init()} invocations
+     */
+    public static int getInitCalls() {
+        return initCalls;
+    }
+
+    /**
+     * Returns the recorded number of launch calls.
+     *
+     * @return number of {@link #launch(String[])} invocations
+     */
+    public static int getLaunchCalls() {
+        return launchCalls;
+    }
+
+    /**
+     * Returns the recorded number of stream redirection calls.
+     *
+     * @return number of {@link #redirectSystemStreamsToLogger()} invocations
+     */
+    public static int getRedirectCalls() {
+        return redirectCalls;
+    }
+
+    /**
+     * Returns the recorded number of close calls.
+     *
+     * @return number of {@link #close()} invocations
+     */
+    public static int getCloseCalls() {
+        return closeCalls;
+    }
+
+    /**
+     * Returns a defensive copy of the arguments captured by the most recent launch.
+     *
+     * @return arguments from the most recent {@link #launch(String[])} call
+     */
+    public static String[] getLastLaunchArgs() {
+        return lastLaunchArgs.clone();
+    }
+
+    /**
+     * Configures whether the next initialization should fail with a simulated error.
+     *
+     * @param failInit whether {@link #init()} should throw
+     */
+    public static void setFailInit(boolean failInit) {
+        TestGameProvider.failInit = failInit;
+    }
+
+    /**
+     * Configures the execution environment reported by this provider.
+     *
+     * @param environment execution environment to report
+     */
+    public static void setEnvironment(Environment environment) {
+        TestGameProvider.environment = environment;
+    }
+
+    /**
+     * Configures the game root reported by this provider.
+     *
+     * @param launchDirectory game root used for relative path resolution
+     */
+    public static void setLaunchDirectory(Path launchDirectory) {
+        TestGameProvider.launchDirectory = launchDirectory;
+    }
 
     /**
      * Resets all recorded invocation state.
@@ -99,7 +173,7 @@ public class TestGameProvider implements GameProvider {
      */
     @Override
     public String[] getLaunchArgs() {
-        return lastLaunchArgs.clone();
+        return getLastLaunchArgs();
     }
 
     /**

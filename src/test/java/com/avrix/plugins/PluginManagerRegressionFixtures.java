@@ -237,9 +237,9 @@ final class PluginManagerRegressionFixtures {
      * Owns a manager and its classloader without launching the fixture game provider.
      */
     static final class Session implements AutoCloseable {
-        final Path directory;
-        final KnotClassLoader loader;
-        final DefaultPluginManager manager;
+        private final Path directory;
+        private final KnotClassLoader loader;
+        private final DefaultPluginManager manager;
 
         Session(Path root, boolean strict, KnotClassLoader loader, MixinRegistrar registrar) {
             directory = root.resolve("plugins");
@@ -249,6 +249,33 @@ final class PluginManagerRegressionFixtures {
             manager = new DefaultPluginManager(config, loader, new TestGameProvider(), new DefaultLoaderProvider(),
                     registrar, new PluginScanner(config), new PluginManifestParser());
             manager.init();
+        }
+
+        /**
+         * Returns the plugins directory resolved from the fixture root.
+         *
+         * @return plugins directory used by the session manager
+         */
+        Path directory() {
+            return directory;
+        }
+
+        /**
+         * Returns the classloader whose classpath this session controls.
+         *
+         * @return classloader used by the session manager
+         */
+        KnotClassLoader loader() {
+            return loader;
+        }
+
+        /**
+         * Returns the initialized plugin manager under test.
+         *
+         * @return manager initialized for this session
+         */
+        DefaultPluginManager manager() {
+            return manager;
         }
 
         /**

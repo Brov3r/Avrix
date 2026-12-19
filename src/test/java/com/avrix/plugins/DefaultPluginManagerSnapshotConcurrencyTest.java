@@ -41,7 +41,7 @@ class DefaultPluginManagerSnapshotConcurrencyTest {
     private static Consumer<String> shutdownProbe = id -> {};
 
     @TempDir
-    Path root;
+    private Path root;
 
     @Test
     void shouldPublishStableReportPrefixesDuringConcurrentDirectLoads() throws Exception {
@@ -61,7 +61,7 @@ class DefaultPluginManagerSnapshotConcurrencyTest {
                 start.await();
                 List<PluginLoadResult> previous = List.of();
                 while (!stop.get()) {
-                    List<PluginLoadResult> current = state.manager.getLoadResults();
+                    List<PluginLoadResult> current = state.manager().getLoadResults();
                     assertThat(current).hasSizeGreaterThanOrEqualTo(previous.size());
                     assertThat(current.subList(0, previous.size())).containsExactlyElementsOf(previous);
                     if (!current.isEmpty() && current.size() < count) {
@@ -80,7 +80,7 @@ class DefaultPluginManagerSnapshotConcurrencyTest {
                     if (container == containers.getLast()) {
                         assertThat(observed.await(10, TimeUnit.SECONDS)).isTrue();
                     }
-                    state.manager.loadPlugin(container);
+                    state.manager().loadPlugin(container);
                     return null;
                 }));
             }
@@ -95,7 +95,7 @@ class DefaultPluginManagerSnapshotConcurrencyTest {
                 start.countDown();
             }
             reader.get(10, TimeUnit.SECONDS);
-            List<PluginLoadResult> results = state.manager.getLoadResults();
+            List<PluginLoadResult> results = state.manager().getLoadResults();
             List<PluginLoadResult> earlier = retained.get();
             assertThat(earlier).isNotEmpty().hasSizeLessThan(count);
             assertThat(results).hasSize(count);
@@ -104,8 +104,8 @@ class DefaultPluginManagerSnapshotConcurrencyTest {
             assertThat(results.subList(0, earlier.size())).containsExactlyElementsOf(earlier);
             assertThatThrownBy(() -> earlier.add(PluginLoadResult.loaded("unexpected")))
                     .isInstanceOf(UnsupportedOperationException.class);
-            state.manager.close();
-            assertThat(state.manager.getLoadResults()).containsExactlyElementsOf(results);
+            state.manager().close();
+            assertThat(state.manager().getLoadResults()).containsExactlyElementsOf(results);
         }
     }
 
@@ -128,7 +128,7 @@ class DefaultPluginManagerSnapshotConcurrencyTest {
         Path directory = root.resolve("plugins");
         LoaderConfig config = LoaderConfig.defaults().withPluginsDirectory(directory).withEnvironment(Environment.BOTH);
         try (var loader = new KnotClassLoader(new URL[0], getClass().getClassLoader());
-             var executor = executor(3)) {
+                var executor = executor(3)) {
             var manager = new DefaultPluginManager(config, loader, new TestGameProvider(), new DefaultLoaderProvider(),
                     name -> {}, new PluginScanner(config), new PluginManifestParser(), gate);
             manager.init();
@@ -176,11 +176,11 @@ class DefaultPluginManagerSnapshotConcurrencyTest {
         try (var state = session(root, false); var reader = executor(1)) {
             initializationProbe = data -> {
                 events.add("init:" + data.id());
-                readFromAnotherThread(state.manager, reader, observationFailure, completedReads);
+                readFromAnotherThread(state.manager(), reader, observationFailure, completedReads);
             };
             shutdownProbe = id -> {
                 events.add("shutdown:" + id);
-                readFromAnotherThread(state.manager, reader, observationFailure, completedReads);
+                readFromAnotherThread(state.manager(), reader, observationFailure, completedReads);
             };
             try {
                 for (String id : List.of("first", "second")) {
@@ -188,19 +188,19 @@ class DefaultPluginManagerSnapshotConcurrencyTest {
                     Path archive = jar(root.resolve(id + ".jar"), id, "1.0.0", "",
                             Map.of(entrypoint.replace('.', '/') + ".class",
                                     AvrixTestFixtures.classBytes(SnapshotProbe.class)));
-                    state.manager.loadPlugin(new PluginData(archive, null, null,
+                    state.manager().loadPlugin(new PluginData(archive, null, null,
                             metadata(id, "1.0.0").entrypoint(entrypoint).build()));
                 }
 
-                state.manager.close();
+                state.manager().close();
 
                 assertThat(observationFailure.get()).as("callback snapshot observations").isNull();
                 assertThat(completedReads).hasValue(4);
                 assertThat(events).containsExactly("init:first", "init:second", "shutdown:second", "shutdown:first");
-                assertThat(state.manager.getLoadResults()).extracting(PluginLoadResult::pluginId)
+                assertThat(state.manager().getLoadResults()).extracting(PluginLoadResult::pluginId)
                         .containsExactly("first", "second");
             } finally {
-                state.manager.close();
+                state.manager().close();
                 initializationProbe = data -> {};
                 shutdownProbe = id -> {};
             }
@@ -233,7 +233,7 @@ class DefaultPluginManagerSnapshotConcurrencyTest {
         /**
          * Creates an observation-only handler without acquiring resources.
          */
-        public SnapshotProbe() {
+        SnapshotProbe() {
         }
 
         /**

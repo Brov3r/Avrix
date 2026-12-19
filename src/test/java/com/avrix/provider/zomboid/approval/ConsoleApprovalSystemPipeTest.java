@@ -106,8 +106,8 @@ class ConsoleApprovalSystemPipeTest {
         boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("win");
         Path java = Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java");
         return new ProcessBuilder(java.toString(), "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
-                "-Djava.awt.headless=true", "-cp", ApprovalProcessTestSupport.childClasspath(), PipeChild.class.getName(),
-                mode, directory.toString())
+                "-Djava.awt.headless=true", "-cp", ApprovalProcessTestSupport.childClasspath(),
+                PipeChild.class.getName(), mode, directory.toString())
                 .directory(directory.toFile())
                 .redirectOutput(directory.resolve("stdout.txt").toFile())
                 .redirectError(directory.resolve("stderr.txt").toFile())

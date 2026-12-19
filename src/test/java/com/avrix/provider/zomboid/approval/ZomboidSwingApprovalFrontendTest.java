@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ZomboidSwingApprovalFrontendTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should exchange child decisions independently of stderr diagnostics")

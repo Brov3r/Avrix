@@ -105,27 +105,39 @@ class LoaderConfigTest {
     @Test
     @DisplayName("Should reject null and blank required values")
     void shouldRejectInvalidValues() {
-        assertThatThrownBy(() -> new LoaderConfig(null, "metadata.yml", ".jar", "icon.png", Constants.AUTO_PROVIDER_ID, Environment.BOTH, true, false))
+        assertThatThrownBy(() -> new LoaderConfig(
+                null, "metadata.yml", ".jar", "icon.png",
+                Constants.AUTO_PROVIDER_ID, Environment.BOTH, true, false))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("Plugins directory");
 
-        assertThatThrownBy(() -> new LoaderConfig(Path.of("plugins"), " ", ".jar", "icon.png", Constants.AUTO_PROVIDER_ID, Environment.BOTH, true, false))
+        assertThatThrownBy(() -> new LoaderConfig(
+                Path.of("plugins"), " ", ".jar", "icon.png",
+                Constants.AUTO_PROVIDER_ID, Environment.BOTH, true, false))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Metadata file name");
 
-        assertThatThrownBy(() -> new LoaderConfig(Path.of("plugins"), "metadata.yml", "", "icon.png", Constants.AUTO_PROVIDER_ID, Environment.BOTH, true, false))
+        assertThatThrownBy(() -> new LoaderConfig(
+                Path.of("plugins"), "metadata.yml", "", "icon.png",
+                Constants.AUTO_PROVIDER_ID, Environment.BOTH, true, false))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Plugin extension");
 
-        assertThatThrownBy(() -> new LoaderConfig(Path.of("plugins"), "metadata.yml", ".jar", " ", Constants.AUTO_PROVIDER_ID, Environment.BOTH, true, false))
+        assertThatThrownBy(() -> new LoaderConfig(
+                Path.of("plugins"), "metadata.yml", ".jar", " ",
+                Constants.AUTO_PROVIDER_ID, Environment.BOTH, true, false))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Plugin icon name");
 
-        assertThatThrownBy(() -> new LoaderConfig(Path.of("plugins"), "metadata.yml", ".jar", "icon.png", " ", Environment.BOTH, true, false))
+        assertThatThrownBy(() -> new LoaderConfig(
+                Path.of("plugins"), "metadata.yml", ".jar", "icon.png",
+                " ", Environment.BOTH, true, false))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Game provider ID");
 
-        assertThatThrownBy(() -> new LoaderConfig(Path.of("plugins"), "metadata.yml", ".jar", "icon.png", null, Environment.BOTH, true, false))
+        assertThatThrownBy(() -> new LoaderConfig(
+                Path.of("plugins"), "metadata.yml", ".jar", "icon.png",
+                null, Environment.BOTH, true, false))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("Game provider ID");
     }

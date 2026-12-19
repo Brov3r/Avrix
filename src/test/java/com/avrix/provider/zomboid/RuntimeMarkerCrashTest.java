@@ -93,6 +93,7 @@ public class RuntimeMarkerCrashTest {
          *
          * @param args game directory followed by the cache directory
          * @throws Exception if the marker cannot be created
+         * @throws IllegalStateException if marker activation fails
          */
         public static void main(String[] args) throws Exception {
             System.setProperty("user.dir", args[0]);

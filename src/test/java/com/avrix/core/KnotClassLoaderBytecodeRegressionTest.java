@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class KnotClassLoaderBytecodeRegressionTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})

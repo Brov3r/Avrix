@@ -343,7 +343,13 @@ final class BenchmarkFixtures {
             this.mappings = Map.copyOf(mappings);
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Maps an internal class name using the configured remapping table, falling back to the original name
+         * when no mapping is registered.
+         *
+         * @param internalName internal class name to remap
+         * @return remapped internal class name, or {@code internalName} when unmapped
+         */
         @Override
         public String map(String internalName) {
             return mappings.getOrDefault(internalName, internalName);

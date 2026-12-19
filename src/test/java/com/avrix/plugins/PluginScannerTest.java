@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PluginScannerTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should find plugin archives and ignore unrelated files and directories")

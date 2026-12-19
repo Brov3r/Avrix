@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class GameProviderFactoryBranchesTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should wrap ServiceConfigurationError from a broken service descriptor")
@@ -52,7 +52,7 @@ class GameProviderFactoryBranchesTest {
     @DisplayName("Should propagate a fatal cause of a service discovery failure")
     void shouldPropagateFatalServiceConfigurationErrorCause() throws Exception {
         VirtualMachineError fatal = new SimulatedVmFailure();
-        FatalGameProvider.failure = fatal;
+        FatalGameProvider.setFailure(fatal);
         Path root = tempDir.resolve("fatal");
         Path servicesDirectory = root.resolve("META-INF").resolve("services");
         Files.createDirectories(servicesDirectory);
@@ -65,7 +65,7 @@ class GameProviderFactoryBranchesTest {
             assertThatThrownBy(() -> GameProviderFactory.load(ZomboidConstants.PROVIDER_ID, classLoader))
                     .isSameAs(fatal);
         } finally {
-            FatalGameProvider.failure = null;
+            FatalGameProvider.setFailure(null);
         }
     }
 

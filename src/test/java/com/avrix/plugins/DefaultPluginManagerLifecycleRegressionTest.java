@@ -54,7 +54,7 @@ class DefaultPluginManagerLifecycleRegressionTest {
     private static volatile Consumer<PluginData> initializationProbe = data -> { };
 
     @TempDir
-    Path root;
+    private Path root;
 
     @BeforeEach
     void resetEvents() {
@@ -87,13 +87,13 @@ class DefaultPluginManagerLifecycleRegressionTest {
         try (var state = new PluginManagerRegressionFixtures.Session(root, true,
                 new KnotClassLoader(new URL[0], getClass().getClassLoader()), registrar);
                 var executor = PluginManagerRegressionFixtures.executor(1)) {
-            Path alpha = reentrantJar(state.directory.resolve("alpha.jar"), "alpha");
+            Path alpha = reentrantJar(state.directory().resolve("alpha.jar"), "alpha");
             Metadata meta = metadata("alpha", "1.0.0").entrypoint(ReentrantPlugin.class.getName()).build();
-            jar(state.directory.resolve("beta.jar"), "beta", "1.0.0", "mixins: [example.Beta]\n", Map.of());
-            Future<?> batch = executor.submit(state.manager::loadPlugins);
+            jar(state.directory().resolve("beta.jar"), "beta", "1.0.0", "mixins: [example.Beta]\n", Map.of());
+            Future<?> batch = executor.submit(state.manager()::loadPlugins);
             try {
                 assertThat(registering.await(5, TimeUnit.SECONDS)).isTrue();
-                assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(alpha, null, null, meta)))
+                assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(alpha, null, null, meta)))
                         .isInstanceOf(IllegalStateException.class).hasMessageContaining("batch preparation");
                 assertThat(EVENTS).isEmpty();
             } finally {
@@ -110,11 +110,11 @@ class DefaultPluginManagerLifecycleRegressionTest {
             Path archive = reentrantJar(root.resolve("direct.jar"), "direct");
             Metadata meta = metadata("direct", "1.0.0").entrypoint(ReentrantPlugin.class.getName()).build();
             initializationProbe = data -> {
-                Future<?> batch = executor.submit(state.manager::loadPlugins);
+                Future<?> batch = executor.submit(state.manager()::loadPlugins);
                 assertThatThrownBy(() -> batch.get(5, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
                         .cause().isInstanceOf(IllegalStateException.class).hasMessageContaining("already in progress");
             };
-            state.manager.loadPlugin(new PluginData(archive, null, null, meta));
+            state.manager().loadPlugin(new PluginData(archive, null, null, meta));
             assertThat(EVENTS).containsExactly("init:direct");
         }
     }
@@ -122,31 +122,31 @@ class DefaultPluginManagerLifecycleRegressionTest {
     @Test
     void shouldRejectStrictDuplicatesEvenAfterDirectLoadAndAllowRetry() throws Exception {
         try (var state = session(root, true)) {
-            Path first = jar(state.directory.resolve("first.jar"), "duplicate", "1.0.0", "", Map.of());
-            Path second = jar(state.directory.resolve("second.jar"), "duplicate", "1.0.0", "", Map.of());
-            state.manager.loadPlugin(new PluginData(first, null, null, metadata("duplicate", "1.0.0").build()));
-            assertThatThrownBy(state.manager::loadPlugins)
+            Path first = jar(state.directory().resolve("first.jar"), "duplicate", "1.0.0", "", Map.of());
+            Path second = jar(state.directory().resolve("second.jar"), "duplicate", "1.0.0", "", Map.of());
+            state.manager().loadPlugin(new PluginData(first, null, null, metadata("duplicate", "1.0.0").build()));
+            assertThatThrownBy(state.manager()::loadPlugins)
                     .hasRootCauseMessage("Duplicate plugin identifier [duplicate]");
-            assertThat(state.manager.getLoadResults()).extracting(PluginLoadResult::status)
+            assertThat(state.manager().getLoadResults()).extracting(PluginLoadResult::status)
                     .containsExactly(PluginLoadStatus.LOADED, PluginLoadStatus.FAILED);
             Files.move(second, root.resolve("excluded.jar"));
-            state.manager.loadPlugins();
-            assertThat(state.manager.isLoaded("duplicate")).isTrue();
+            state.manager().loadPlugins();
+            assertThat(state.manager().isLoaded("duplicate")).isTrue();
         }
     }
 
     @Test
     void shouldSkipReentrantDirectLoadAndKeepSingleLifecycle() throws Exception {
         try (var state = session(root, false)) {
-            Path archive = reentrantJar(state.directory.resolve("reentrant.jar"), "reentrant");
+            Path archive = reentrantJar(state.directory().resolve("reentrant.jar"), "reentrant");
             Metadata declared = metadata("reentrant", "1.0.0").entrypoint(ReentrantPlugin.class.getName()).build();
-            initializationProbe = data -> state.manager.loadPlugin(data);
+            initializationProbe = data -> state.manager().loadPlugin(data);
 
-            state.manager.loadPlugin(new PluginData(archive, null, null, declared));
-            state.manager.close();
+            state.manager().loadPlugin(new PluginData(archive, null, null, declared));
+            state.manager().close();
 
             assertThat(EVENTS).containsExactly("init:reentrant", "shutdown:reentrant");
-            assertThat(state.manager.getLoadResults())
+            assertThat(state.manager().getLoadResults())
                     .extracting(PluginLoadResult::status)
                     .containsExactly(PluginLoadStatus.SKIPPED, PluginLoadStatus.LOADED);
         }
@@ -155,14 +155,14 @@ class DefaultPluginManagerLifecycleRegressionTest {
     @Test
     void shouldSkipReentrantBatchLoadAndKeepSingleLifecycle() throws Exception {
         try (var state = session(root, false)) {
-            reentrantJar(state.directory.resolve("reentrant.jar"), "reentrant");
-            initializationProbe = data -> state.manager.loadPlugin(data);
+            reentrantJar(state.directory().resolve("reentrant.jar"), "reentrant");
+            initializationProbe = data -> state.manager().loadPlugin(data);
 
-            state.manager.loadPlugins();
-            state.manager.close();
+            state.manager().loadPlugins();
+            state.manager().close();
 
             assertThat(EVENTS).containsExactly("init:reentrant", "shutdown:reentrant");
-            assertThat(state.manager.getLoadResults())
+            assertThat(state.manager().getLoadResults())
                     .extracting(PluginLoadResult::status)
                     .containsExactly(PluginLoadStatus.SKIPPED, PluginLoadStatus.LOADED);
         }
@@ -171,15 +171,15 @@ class DefaultPluginManagerLifecycleRegressionTest {
     @Test
     void shouldSkipReentrantLoadPluginsFromDirectStartup() throws Exception {
         try (var state = session(root, false)) {
-            Path archive = reentrantJar(state.directory.resolve("reentrant.jar"), "reentrant");
+            Path archive = reentrantJar(state.directory().resolve("reentrant.jar"), "reentrant");
             Metadata declared = metadata("reentrant", "1.0.0").entrypoint(ReentrantPlugin.class.getName()).build();
-            initializationProbe = data -> state.manager.loadPlugins();
+            initializationProbe = data -> state.manager().loadPlugins();
 
-            state.manager.loadPlugin(new PluginData(archive, null, null, declared));
-            state.manager.close();
+            state.manager().loadPlugin(new PluginData(archive, null, null, declared));
+            state.manager().close();
 
             assertThat(EVENTS).containsExactly("init:reentrant", "shutdown:reentrant");
-            assertThat(state.manager.getLoadResults())
+            assertThat(state.manager().getLoadResults())
                     .extracting(PluginLoadResult::status)
                     .containsExactly(PluginLoadStatus.SKIPPED, PluginLoadStatus.LOADED);
         }
@@ -188,8 +188,8 @@ class DefaultPluginManagerLifecycleRegressionTest {
     @Test
     void shouldBreakCrossThreadLoadCycleAndFinishBothLoads() throws Exception {
         try (var state = session(root, false)) {
-            Path archiveA = reentrantJar(state.directory.resolve("cycle-a.jar"), "cycle-a");
-            Path archiveB = reentrantJar(state.directory.resolve("cycle-b.jar"), "cycle-b");
+            Path archiveA = reentrantJar(state.directory().resolve("cycle-a.jar"), "cycle-a");
+            Path archiveB = reentrantJar(state.directory().resolve("cycle-b.jar"), "cycle-b");
             Metadata metaA = metadata("cycle-a", "1.0.0").entrypoint(ReentrantPlugin.class.getName()).build();
             Metadata metaB = metadata("cycle-b", "1.0.0").entrypoint(ReentrantPlugin.class.getName()).build();
             PluginData containerA = new PluginData(archiveA, null, null, metaA);
@@ -204,14 +204,14 @@ class DefaultPluginManagerLifecycleRegressionTest {
                         throw new IllegalStateException("Barrier failed", exception);
                     }
                 }
-                state.manager.loadPlugin(data.id().equals("cycle-a") ? containerB : containerA);
+                state.manager().loadPlugin(data.id().equals("cycle-a") ? containerB : containerA);
             };
 
             Throwable firstFailure;
             Throwable secondFailure;
             try (ExecutorService executor = PluginManagerRegressionFixtures.executor(2)) {
-                Future<?> first = executor.submit(() -> state.manager.loadPlugin(containerA));
-                Future<?> second = executor.submit(() -> state.manager.loadPlugin(containerB));
+                Future<?> first = executor.submit(() -> state.manager().loadPlugin(containerA));
+                Future<?> second = executor.submit(() -> state.manager().loadPlugin(containerB));
                 firstFailure = awaitFailure(first);
                 secondFailure = awaitFailure(second);
             }
@@ -228,7 +228,7 @@ class DefaultPluginManagerLifecycleRegressionTest {
                     .hasMessageContaining("cycle-a")
                     .hasMessageContaining("cycle-b");
             String closingPluginId = firstFailure != null ? "cycle-b" : "cycle-a";
-            assertThat(state.manager.getLoadResults())
+            assertThat(state.manager().getLoadResults())
                     .filteredOn(result -> result.pluginId().equals(closingPluginId)
                             && result.status() == PluginLoadStatus.FAILED)
                     .singleElement()
@@ -236,8 +236,8 @@ class DefaultPluginManagerLifecycleRegressionTest {
                         assertThat(result.message()).contains("Deadlock detected", "cycle-a", "cycle-b");
                         assertThat(result.errorCause()).isPresent();
                     });
-            assertThat(state.manager.isLoaded("cycle-a")).isTrue();
-            assertThat(state.manager.isLoaded("cycle-b")).isTrue();
+            assertThat(state.manager().isLoaded("cycle-a")).isTrue();
+            assertThat(state.manager().isLoaded("cycle-b")).isTrue();
         }
     }
 
@@ -288,12 +288,12 @@ class DefaultPluginManagerLifecycleRegressionTest {
             Path archive = jar(root.resolve("library.jar"), "library", "1.0.0", "", Map.of());
             URL aliasUrl = root.resolve("alias").resolve("..").resolve("library.jar").toUri().toURL();
             assertThat(aliasUrl.toExternalForm()).contains("/../");
-            state.loader.addURL(aliasUrl, false);
+            state.loader().addURL(aliasUrl, false);
 
-            state.manager.loadPlugin(new PluginData(archive, null, null, metadata("library", "1.0.0").build()));
+            state.manager().loadPlugin(new PluginData(archive, null, null, metadata("library", "1.0.0").build()));
 
-            assertThat(state.manager.isLoaded("library")).isTrue();
-            assertThat(state.manager.getLoadResults())
+            assertThat(state.manager().isLoaded("library")).isTrue();
+            assertThat(state.manager().getLoadResults())
                     .extracting(PluginLoadResult::status)
                     .containsExactly(PluginLoadStatus.LOADED);
         }
@@ -327,19 +327,19 @@ class DefaultPluginManagerLifecycleRegressionTest {
         };
         try (var state = new PluginManagerRegressionFixtures.Session(root, false,
                 new KnotClassLoader(new URL[0], getClass().getClassLoader()), registrar)) {
-            Path archive = jar(state.directory.resolve("library.jar"), "library", "1.0.0", "", Map.of());
+            Path archive = jar(state.directory().resolve("library.jar"), "library", "1.0.0", "", Map.of());
             Metadata declared = metadata("library", "1.0.0").mixins(List.of("example.Mixin")).build();
             PluginData container = new PluginData(archive, null, null, declared);
-            assertThatThrownBy(() -> state.manager.loadPlugin(container))
+            assertThatThrownBy(() -> state.manager().loadPlugin(container))
                     .hasRootCauseMessage("First preflight failed");
-            state.loader.close();
+            state.loader().close();
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(container))
+            assertThatThrownBy(() -> state.manager().loadPlugin(container))
                     .hasMessageContaining("Failed to load plugin: library")
                     .rootCause().hasMessageContaining("not active")
                     .hasMessageContaining("restart required");
-            assertThat(state.manager.isLoaded("library")).isFalse();
-            assertThat(state.manager.getLoadResults())
+            assertThat(state.manager().isLoaded("library")).isFalse();
+            assertThat(state.manager().getLoadResults())
                     .extracting(PluginLoadResult::status)
                     .containsExactly(PluginLoadStatus.FAILED, PluginLoadStatus.FAILED);
         }
@@ -348,7 +348,7 @@ class DefaultPluginManagerLifecycleRegressionTest {
     @Test
     void shouldRetrySymlinkedArchiveByRealPathAfterRecoverableEntrypointFailure() throws Exception {
         try (var state = session(root, false)) {
-            Path realArchive = reentrantJar(state.directory.resolve("retry.jar"), "retry");
+            Path realArchive = reentrantJar(state.directory().resolve("retry.jar"), "retry");
             Path link = root.resolve("retry-link.jar");
             try {
                 Files.createSymbolicLink(link, realArchive);
@@ -364,13 +364,13 @@ class DefaultPluginManagerLifecycleRegressionTest {
             };
             Metadata declared = new PluginManifestParser().fromJarFile(realArchive, Constants.METADATA_NAME);
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(link, null, null, declared)))
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(link, null, null, declared)))
                     .hasRootCauseMessage("First initialization failed");
 
-            state.manager.loadPlugins();
+            state.manager().loadPlugins();
 
-            assertThat(state.manager.isLoaded("retry")).isTrue();
-            assertThat(state.manager.getLoadResults())
+            assertThat(state.manager().isLoaded("retry")).isTrue();
+            assertThat(state.manager().getLoadResults())
                     .extracting(PluginLoadResult::status)
                     .containsExactly(PluginLoadStatus.LOADED);
         }
@@ -411,24 +411,24 @@ class DefaultPluginManagerLifecycleRegressionTest {
                     .mixins(List.of("example.First", "example.Second"))
                     .build();
             PluginData container = new PluginData(original, null, null, declared);
-            assertThatThrownBy(() -> state.manager.loadPlugin(container))
+            assertThatThrownBy(() -> state.manager().loadPlugin(container))
                     .hasRootCauseMessage("Mixin registration failed");
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(container))
+            assertThatThrownBy(() -> state.manager().loadPlugin(container))
                     .rootCause().hasMessageContaining("partial state")
                     .hasMessageContaining("restart required");
 
             Path replacement = jar(root.resolve("new.jar"), "retry", "1.0.0", "", Map.of());
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(replacement, null, null, declared)))
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(replacement, null, null, declared)))
                     .rootCause().hasMessageContaining("already attached");
 
             assertThat(validations).hasValue(1);
             assertThat(registered).containsExactly("example.First", "example.Second");
-            assertThat(state.manager.isLoaded("retry")).isFalse();
-            assertThat(state.manager.getLoadResults())
+            assertThat(state.manager().isLoaded("retry")).isFalse();
+            assertThat(state.manager().getLoadResults())
                     .extracting(PluginLoadResult::status)
                     .containsExactly(PluginLoadStatus.FAILED, PluginLoadStatus.FAILED, PluginLoadStatus.FAILED);
-            assertThat(state.loader.getURLs()).containsExactly(original.toUri().toURL());
+            assertThat(state.loader().getURLs()).containsExactly(original.toUri().toURL());
         }
     }
 
@@ -451,19 +451,19 @@ class DefaultPluginManagerLifecycleRegressionTest {
             }
         };
         try (var state = new PluginManagerRegressionFixtures.Session(root, false, loader, name -> { })) {
-            Path base = jar(state.directory.resolve("base.jar"), "base", "1.0.0", "", Map.of());
-            Path dependent = jar(state.directory.resolve("dependent.jar"), "dependent", "1.0.0",
+            Path base = jar(state.directory().resolve("base.jar"), "base", "1.0.0", "", Map.of());
+            Path dependent = jar(state.directory().resolve("dependent.jar"), "dependent", "1.0.0",
                     "dependencies: {base: '*'}\n", Map.of());
 
-            state.manager.loadPlugins();
+            state.manager().loadPlugins();
 
-            assertThat(state.manager.findLoadResult("base").orElseThrow().status())
+            assertThat(state.manager().findLoadResult("base").orElseThrow().status())
                     .isEqualTo(PluginLoadStatus.FAILED);
-            assertThat(state.manager.findLoadResult("dependent").orElseThrow().status())
+            assertThat(state.manager().findLoadResult("dependent").orElseThrow().status())
                     .isEqualTo(PluginLoadStatus.SKIPPED);
-            assertThat(state.manager.isLoaded("base")).isFalse();
-            assertThat(state.loader.getURLs()).containsExactly(base.toUri().toURL());
-            assertThat(state.loader.getURLs()).doesNotContain(dependent.toUri().toURL());
+            assertThat(state.manager().isLoaded("base")).isFalse();
+            assertThat(state.loader().getURLs()).containsExactly(base.toUri().toURL());
+            assertThat(state.loader().getURLs()).doesNotContain(dependent.toUri().toURL());
             assertThat(registrations).hasValue(1);
         }
     }
@@ -490,17 +490,17 @@ class DefaultPluginManagerLifecycleRegressionTest {
             Path archive = jar(root.resolve("retry.jar"), "retry", "1.0.0", "", Map.of());
             PluginData container = new PluginData(archive, null, null, metadata("retry", "1.0.0").build());
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(container))
+            assertThatThrownBy(() -> state.manager().loadPlugin(container))
                     .hasRootCauseMessage("Registration already published");
-            assertThatThrownBy(() -> state.manager.loadPlugin(container))
+            assertThatThrownBy(() -> state.manager().loadPlugin(container))
                     .rootCause().hasMessageContaining("restart required");
 
             assertThat(registrations).hasValue(1);
-            assertThat(state.manager.isLoaded("retry")).isFalse();
-            assertThat(state.manager.getLoadResults())
+            assertThat(state.manager().isLoaded("retry")).isFalse();
+            assertThat(state.manager().getLoadResults())
                     .extracting(PluginLoadResult::status)
                     .containsExactly(PluginLoadStatus.FAILED, PluginLoadStatus.FAILED);
-            assertThat(state.loader.getURLs()).containsExactly(archive.toUri().toURL());
+            assertThat(state.loader().getURLs()).containsExactly(archive.toUri().toURL());
         }
     }
 
@@ -551,20 +551,20 @@ class DefaultPluginManagerLifecycleRegressionTest {
         try (var state = session(root, false)) {
             Path old = jar(root.resolve("old.jar"), "dup", "1.0.0", "", Map.of());
             Metadata actual = metadata("dup", "1.0.0").build();
-            state.manager.loadPlugin(new PluginData(old, null, null, actual));
-            jar(state.directory.resolve("dup.jar"), "dup", "2.0.0", "", Map.of());
+            state.manager().loadPlugin(new PluginData(old, null, null, actual));
+            jar(state.directory().resolve("dup.jar"), "dup", "2.0.0", "", Map.of());
 
-            state.manager.loadPlugins();
+            state.manager().loadPlugins();
 
-            PluginData active = state.manager.findPlugin("dup").orElseThrow();
+            PluginData active = state.manager().findPlugin("dup").orElseThrow();
             assertThat(active.metadata()).isSameAs(actual);
             assertThat(active.metadata().version()).isEqualTo("1.0.0");
-            assertThat(state.manager.isLoaded("dup", "1.0.0")).isTrue();
-            assertThat(state.manager.getLoadResults())
+            assertThat(state.manager().isLoaded("dup", "1.0.0")).isTrue();
+            assertThat(state.manager().getLoadResults())
                     .filteredOn(result -> result.pluginId().equals("dup"))
                     .extracting(PluginLoadResult::status)
                     .containsExactly(PluginLoadStatus.SKIPPED, PluginLoadStatus.LOADED);
-            assertThat(state.manager.getLoadResults())
+            assertThat(state.manager().getLoadResults())
                     .filteredOn(result -> result.status() == PluginLoadStatus.SKIPPED)
                     .singleElement()
                     .satisfies(result -> assertThat(result.message())
@@ -607,7 +607,7 @@ class DefaultPluginManagerLifecycleRegressionTest {
         /**
          * Creates an entrypoint for reflection-based instantiation.
          */
-        public ReentrantPlugin() {
+        ReentrantPlugin() {
         }
 
         /**

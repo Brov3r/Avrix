@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ZomboidGameProviderDetectionTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private String previousGameDir;
     private String previousEnvironment;

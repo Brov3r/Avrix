@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PluginScannerEdgeTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private PluginScanner scanner() {
         return new PluginScanner(LoaderConfig.defaults().withPluginsDirectory(tempDir));

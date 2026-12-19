@@ -49,7 +49,7 @@ class DependencyResolverIncompatibleCascadeTest {
                         "delta-missing",
                         "epsilon-incompatible",
                         "gamma-missing"
-                );
+        );
         assertFailure(failures.get(0), "beta-incompatible",
                 "Plugin [beta-incompatible] requires [library] matching [^2.0.0], but found version [1.0.0]");
         assertMissingCause(failures.get(1), "delta-missing", "absent");

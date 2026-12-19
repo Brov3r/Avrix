@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Verifies default-charset game producers independently of a legacy console encoding. */
 class ZomboidGameProviderEncodingRegressionTest {
     @TempDir
-    Path directory;
+    private Path directory;
 
     @Test
     void shouldPreserveUtf8GameAndDirectPrintOutputWithCp1251OriginalStreams() throws Exception {

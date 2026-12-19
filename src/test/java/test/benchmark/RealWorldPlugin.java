@@ -20,7 +20,13 @@ import java.util.List;
  */
 public class RealWorldPlugin implements Plugin {
 
-    /** {@inheritDoc} */
+    /**
+     * Initializes the generated realistic plugin and verifies its self and game mixins.
+     *
+     * @param pluginData plugin metadata and resources provided by the loader
+     * @throws IllegalStateException if required resources are missing or either mixin result is unexpected
+     * @throws UncheckedIOException if a required plugin resource cannot be read
+     */
     @Override
     public void onInitialize(PluginData pluginData) {
         try {

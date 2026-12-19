@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PluginManifestParserStructureTest {
 
     @TempDir
-    Path directory;
+    private Path directory;
 
     @ParameterizedTest
     @MethodSource("modes")

@@ -325,7 +325,10 @@ public class PluginLifecycleSafetyTest {
     }
 
     private LoaderConfig config(boolean strict) {
-        return LoaderConfig.defaults().withPluginsDirectory(directory).withEnvironment(Environment.BOTH).withStrict(strict);
+        return LoaderConfig.defaults()
+                .withPluginsDirectory(directory)
+                .withEnvironment(Environment.BOTH)
+                .withStrict(strict);
     }
 
     private KnotClassLoader loader() {

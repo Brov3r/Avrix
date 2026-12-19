@@ -34,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class DefaultPluginManagerAttachmentIntegrityTest {
     @TempDir
-    Path root;
+    private Path root;
 
     @ParameterizedTest
     @ValueSource(strings = {"missing", "directory", "corrupt"})
@@ -47,14 +47,14 @@ class DefaultPluginManagerAttachmentIntegrityTest {
                 Files.writeString(archive, "not a ZIP archive");
             }
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(archive, null, null,
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(archive, null, null,
                     metadata("invalid", "1.0.0").build()))).hasMessageContaining("Failed to load plugin: invalid");
 
-            assertThat(state.manager.findLoadResult("invalid").orElseThrow().status())
+            assertThat(state.manager().findLoadResult("invalid").orElseThrow().status())
                     .isEqualTo(PluginLoadStatus.FAILED);
-            assertThat(state.manager.isLoaded("invalid")).isFalse();
-            assertThat(state.manager.getUserPlugins()).isEmpty();
-            assertThat(state.loader.getURLs()).isEmpty();
+            assertThat(state.manager().isLoaded("invalid")).isFalse();
+            assertThat(state.manager().getUserPlugins()).isEmpty();
+            assertThat(state.loader().getURLs()).isEmpty();
         }
     }
 
@@ -65,14 +65,14 @@ class DefaultPluginManagerAttachmentIntegrityTest {
             AvrixTestFixtures.writeTextJar(archive, Map.of());
             PluginData container = new PluginData(archive, null, null, metadata("trusted", "1.0.0").build());
 
-            state.manager.loadPlugin(container);
-            PluginData loaded = state.manager.findPlugin("trusted").orElseThrow();
-            state.manager.loadPlugin(container);
+            state.manager().loadPlugin(container);
+            PluginData loaded = state.manager().findPlugin("trusted").orElseThrow();
+            state.manager().loadPlugin(container);
 
-            assertThat(state.manager.findPlugin("trusted").orElseThrow()).isSameAs(loaded);
+            assertThat(state.manager().findPlugin("trusted").orElseThrow()).isSameAs(loaded);
             assertThat(loaded.isSynthetic()).isFalse();
-            assertThat(state.manager.getLoadResults()).hasSize(1);
-            assertThat(state.loader.getURLs()).containsExactly(archive.toUri().toURL());
+            assertThat(state.manager().getLoadResults()).hasSize(1);
+            assertThat(state.loader().getURLs()).containsExactly(archive.toUri().toURL());
         }
     }
 
@@ -84,16 +84,16 @@ class DefaultPluginManagerAttachmentIntegrityTest {
             Path replacement = jar(root.resolve("new.jar"), "retry", "2.0.0", "",
                     Map.of("regression/Shared.class", marker("NEW")));
             Metadata original = metadata("retry", "1.0.0").entrypoint("regression.Failure").build();
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(first, null, null, original)))
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(first, null, null, original)))
                     .hasRootCauseMessage("Regression initialization failed");
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(replacement, null, null,
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(replacement, null, null,
                     metadata("retry", "2.0.0").build()))).hasRootCauseInstanceOf(IllegalStateException.class)
                     .rootCause().hasMessageContaining("already attached").hasMessageContaining("restart");
 
-            assertThat(state.manager.isLoaded("retry")).isFalse();
-            assertThat(state.loader.getURLs()).containsExactly(first.toUri().toURL());
-            assertThat(marker(state.loader)).isEqualTo("OLD");
+            assertThat(state.manager().isLoaded("retry")).isFalse();
+            assertThat(state.loader().getURLs()).containsExactly(first.toUri().toURL());
+            assertThat(marker(state.loader())).isEqualTo("OLD");
         }
     }
 
@@ -103,14 +103,14 @@ class DefaultPluginManagerAttachmentIntegrityTest {
             Path archive = jar(root.resolve("retry.jar"), "retry", "1.0.0", "",
                     Map.of("regression/Failure.class", failingEntrypoint()));
             Metadata original = metadata("retry", "1.0.0").entrypoint("regression.Failure").build();
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(archive, null, null, original)))
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(archive, null, null, original)))
                     .hasRootCauseMessage("Regression initialization failed");
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(archive, null, null,
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(archive, null, null,
                     metadata("retry", "2.0.0").build()))).rootCause().hasMessageContaining("already attached");
 
-            assertThat(state.manager.isLoaded("retry")).isFalse();
-            assertThat(state.loader.getURLs()).containsExactly(archive.toUri().toURL());
+            assertThat(state.manager().isLoaded("retry")).isFalse();
+            assertThat(state.loader().getURLs()).containsExactly(archive.toUri().toURL());
         }
     }
 
@@ -148,19 +148,20 @@ class DefaultPluginManagerAttachmentIntegrityTest {
             writeStoredJar(archive, Map.of("integrity.txt", "ORIGINAL".getBytes(StandardCharsets.UTF_8)));
             Metadata declared = metadata("retry", "1.0.0").mixins(List.of("regression.Mixin")).build();
             PluginData container = new PluginData(archive, null, null, declared);
-            assertThatThrownBy(() -> state.manager.loadPlugin(container)).hasRootCauseMessage("Invalid fixture mixin");
+            assertThatThrownBy(() -> state.manager().loadPlugin(container))
+                    .hasRootCauseMessage("Invalid fixture mixin");
             if (preserveAttributes) {
                 replaceStoredResource(archive, "integrity.txt", "REPLACED");
             } else {
                 Files.writeString(archive, "\nchanged", StandardOpenOption.APPEND);
             }
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(container))
+            assertThatThrownBy(() -> state.manager().loadPlugin(container))
                     .rootCause().hasMessageContaining("already attached");
 
             assertThat(validations).hasValue(1);
-            assertThat(state.manager.isLoaded("retry")).isFalse();
-            assertThat(state.loader.getURLs()).containsExactly(archive.toUri().toURL());
+            assertThat(state.manager().isLoaded("retry")).isFalse();
+            assertThat(state.loader().getURLs()).containsExactly(archive.toUri().toURL());
         }
     }
 
@@ -197,17 +198,17 @@ class DefaultPluginManagerAttachmentIntegrityTest {
             Path archive = jar(root.resolve("retry.jar"), "retry", "1.0.0", "", Map.of());
             PluginData container = new PluginData(archive, null, null,
                     metadata("retry", "1.0.0").mixins(List.of("regression.Mixin")).build());
-            assertThatThrownBy(() -> state.manager.loadPlugin(container))
+            assertThatThrownBy(() -> state.manager().loadPlugin(container))
                     .hasRootCauseMessage("Recoverable fixture preflight");
 
-            state.manager.loadPlugin(container);
+            state.manager().loadPlugin(container);
 
             assertThat(validations).hasValue(2);
             assertThat(registrations).hasValue(1);
-            assertThat(state.manager.isLoaded("retry")).isTrue();
-            assertThat(state.manager.getLoadResults()).extracting(PluginLoadResult::status)
+            assertThat(state.manager().isLoaded("retry")).isTrue();
+            assertThat(state.manager().getLoadResults()).extracting(PluginLoadResult::status)
                     .containsExactly(PluginLoadStatus.FAILED, PluginLoadStatus.LOADED);
-            assertThat(state.loader.getURLs()).containsExactly(archive.toUri().toURL());
+            assertThat(state.loader().getURLs()).containsExactly(archive.toUri().toURL());
         }
     }
 
@@ -221,15 +222,15 @@ class DefaultPluginManagerAttachmentIntegrityTest {
                 })) {
             Path original = jar(root.resolve("old.jar"), "retry", "1.0.0", "", Map.of());
             Path replacement = jar(root.resolve("new.jar"), "retry", "2.0.0", "", Map.of());
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(original, null, null,
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(original, null, null,
                     metadata("retry", "1.0.0").mixins(List.of("regression.Mixin")).build())))
                     .hasRootCauseMessage("Partial registration");
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(replacement, null, null,
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(replacement, null, null,
                     metadata("retry", "2.0.0").build()))).rootCause().hasMessageContaining("already attached");
 
             assertThat(registered).hasValue(1);
-            assertThat(state.loader.getURLs()).containsExactly(original.toUri().toURL());
+            assertThat(state.loader().getURLs()).containsExactly(original.toUri().toURL());
         }
     }
 
@@ -255,14 +256,14 @@ class DefaultPluginManagerAttachmentIntegrityTest {
             Path original = jar(root.resolve("original.jar"), "retry", "1.0.0", "", Map.of());
             Path replacement = jar(root.resolve("replacement.jar"), "retry", "1.0.0", "", Map.of());
             Metadata declared = metadata("retry", "1.0.0").build();
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(original, null, null, declared)))
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(original, null, null, declared)))
                     .hasRootCauseMessage("Registration already published");
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(replacement, null, null, declared)))
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(replacement, null, null, declared)))
                     .rootCause().hasMessageContaining("already attached");
 
-            assertThat(state.loader.getURLs()).containsExactly(original.toUri().toURL());
-            assertThat(state.manager.isLoaded("retry")).isFalse();
+            assertThat(state.loader().getURLs()).containsExactly(original.toUri().toURL());
+            assertThat(state.manager().isLoaded("retry")).isFalse();
         }
     }
 
@@ -272,14 +273,14 @@ class DefaultPluginManagerAttachmentIntegrityTest {
             Path original = jar(root.resolve("first.jar"), "library", "1.0.0", "", Map.of());
             Path replacement = jar(root.resolve("second.jar"), "library", "1.0.0", "", Map.of());
             Metadata declared = metadata("library", "1.0.0").build();
-            state.manager.loadPlugin(new PluginData(original, null, null, declared));
-            PluginData active = state.manager.findPlugin("library").orElseThrow();
+            state.manager().loadPlugin(new PluginData(original, null, null, declared));
+            PluginData active = state.manager().findPlugin("library").orElseThrow();
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(replacement, null, null, declared)))
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(replacement, null, null, declared)))
                     .rootCause().hasMessageContaining("already attached");
 
-            assertThat(state.manager.findPlugin("library").orElseThrow()).isSameAs(active);
-            assertThat(state.loader.getURLs()).containsExactly(original.toUri().toURL());
+            assertThat(state.manager().findPlugin("library").orElseThrow()).isSameAs(active);
+            assertThat(state.loader().getURLs()).containsExactly(original.toUri().toURL());
         }
     }
 
@@ -289,22 +290,24 @@ class DefaultPluginManagerAttachmentIntegrityTest {
         try (var state = session(root, strict)) {
             Path original = jar(root.resolve("original.jar"), "retry", "1.0.0", "",
                     Map.of("regression/Failure.class", failingEntrypoint()));
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(original, null, null,
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(original, null, null,
                     metadata("retry", "1.0.0").entrypoint("regression.Failure").build())))
                     .hasRootCauseMessage("Regression initialization failed");
-            Path replacement = jar(state.directory.resolve("retry.jar"), "retry", "2.0.0", "", Map.of());
-            jar(state.directory.resolve("independent.jar"), "independent", "1.0.0", "", Map.of());
+            Path replacement = jar(state.directory().resolve("retry.jar"), "retry", "2.0.0", "", Map.of());
+            jar(state.directory().resolve("independent.jar"), "independent", "1.0.0", "", Map.of());
 
             if (strict) {
-                assertThatThrownBy(state.manager::loadPlugins).hasMessageContaining("Plugin preparation failed: retry");
+                assertThatThrownBy(state.manager()::loadPlugins)
+                        .hasMessageContaining("Plugin preparation failed: retry");
             } else {
-                state.manager.loadPlugins();
-                assertThat(state.manager.isLoaded("independent")).isTrue();
+                state.manager().loadPlugins();
+                assertThat(state.manager().isLoaded("independent")).isTrue();
             }
 
-            assertThat(state.manager.isLoaded("retry")).isFalse();
-            assertThat(state.manager.findLoadResult("retry").orElseThrow().status()).isEqualTo(PluginLoadStatus.FAILED);
-            assertThat(state.loader.getURLs()).doesNotContain(replacement.toUri().toURL());
+            assertThat(state.manager().isLoaded("retry")).isFalse();
+            assertThat(state.manager().findLoadResult("retry").orElseThrow().status())
+                    .isEqualTo(PluginLoadStatus.FAILED);
+            assertThat(state.loader().getURLs()).doesNotContain(replacement.toUri().toURL());
         }
     }
 }

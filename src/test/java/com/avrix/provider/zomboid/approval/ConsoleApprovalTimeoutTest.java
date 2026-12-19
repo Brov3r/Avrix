@@ -37,8 +37,8 @@ public class ConsoleApprovalTimeoutTest {
     @Test
     public void shouldLeaveSubsequentServerCommandUnread() throws IOException {
         try (var pipe = new PipedReader();
-             var writer = new PipedWriter(pipe);
-             var reader = new BufferedReader(pipe)) {
+                var writer = new PipedWriter(pipe);
+                var reader = new BufferedReader(pipe)) {
             var frontend = frontend(reader);
             writer.write("unfinished");
             writer.flush();
@@ -154,7 +154,7 @@ public class ConsoleApprovalTimeoutTest {
     @Test
     public void shouldKeepFirstByteAfterCrOnlyPipeAnswer() throws IOException {
         try (PipedInputStream pipe = new PipedInputStream();
-             PipedOutputStream writer = new PipedOutputStream(pipe)) {
+                PipedOutputStream writer = new PipedOutputStream(pipe)) {
             writer.write("n\ny\r".getBytes(StandardCharsets.UTF_8));
             writer.flush();
 
@@ -267,7 +267,7 @@ public class ConsoleApprovalTimeoutTest {
     @Test
     public void shouldNotConsumeStreamInputAfterTimeout() throws IOException {
         try (PipedInputStream pipe = new PipedInputStream();
-             PipedOutputStream writer = new PipedOutputStream(pipe)) {
+                PipedOutputStream writer = new PipedOutputStream(pipe)) {
             ZomboidApprovalResponse response = streamFrontend(pipe).request(List.of(entry()));
 
             assertThat(response.decisions()).isEmpty();

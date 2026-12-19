@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class PluginDataStorageSafetyTest {
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     void shouldRejectOrdinaryDirectoryLinkToAnotherPlugin() throws Exception {
@@ -126,8 +126,9 @@ class PluginDataStorageSafetyTest {
     }
 
     private PluginData plugin(Path archive, String id, Path directory) throws IOException {
-        try (JarOutputStream ignored = new JarOutputStream(Files.newOutputStream(archive))) {
+        try (JarOutputStream output = new JarOutputStream(Files.newOutputStream(archive))) {
             // A physical archive makes lazy storage applicable without loading any plugin code.
+            output.finish();
         }
         return new PluginData(archive, null, null, null, metadata(id), directory);
     }

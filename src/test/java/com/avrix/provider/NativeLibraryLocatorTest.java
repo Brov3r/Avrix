@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class NativeLibraryLocatorTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should resolve Windows 64-bit client native directories")

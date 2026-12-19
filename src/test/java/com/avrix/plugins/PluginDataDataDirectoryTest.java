@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PluginDataDataDirectoryTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private Metadata metadata;
     private Path jarPath;

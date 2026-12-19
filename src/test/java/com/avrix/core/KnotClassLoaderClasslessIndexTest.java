@@ -29,7 +29,7 @@ class KnotClassLoaderClasslessIndexTest {
     private static final String RESOURCE = NAME.replace('.', '/') + ".class";
 
     @TempDir
-    Path directory;
+    private Path directory;
 
     @ParameterizedTest
     @ValueSource(ints = {0, 1, 2, 3})
@@ -177,7 +177,7 @@ class KnotClassLoaderClasslessIndexTest {
         Path last = jar("last.jar", manifest(), Map.of(RESOURCE, fixture("last")));
         try (URLClassLoader standard = new URLClassLoader(
                 new URL[]{metadata.toUri().toURL(), last.toUri().toURL()}, ClassLoader.getPlatformClassLoader());
-             KnotClassLoader loader = loader()) {
+                KnotClassLoader loader = loader()) {
             loader.addURL(metadata.toUri().toURL(), false, List.of());
             loader.addURL(last.toUri().toURL());
             assertThat(loader.findIndexedResource(RESOURCE)).isNull();

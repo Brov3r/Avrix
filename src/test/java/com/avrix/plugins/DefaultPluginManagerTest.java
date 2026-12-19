@@ -15,7 +15,11 @@ import com.avrix.api.GameProvider;
 import com.avrix.api.PluginApprovalGate;
 import com.avrix.api.LoaderProvider;
 import com.avrix.utils.Constants;
-import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import test.plugin.ErrorThrowingPlugin;
 import test.plugin.LifecyclePlugin;
@@ -47,7 +51,7 @@ import static org.assertj.core.groups.Tuple.tuple;
 class DefaultPluginManagerTest {
 
     @TempDir
-    Path tempRoot;
+    private Path tempRoot;
 
     private final MixinRegistrar mixinRegistrar = mixinClass -> {};
 
@@ -358,8 +362,10 @@ class DefaultPluginManagerTest {
         @Test
         @DisplayName("Should correctly order chain containing both early wildcard and late wildcard plugins")
         void shouldCombineEarlyAndLateWildcards() {
-            var early = new Metadata.Builder().schema(SCHEMA).id("early").name("E").version("1.0.0").loadBefore("*").build();
-            var late = new Metadata.Builder().schema(SCHEMA).id("late").name("L").version("1.0.0").loadAfter("*").build();
+            var early = new Metadata.Builder().schema(SCHEMA).id("early").name("E").version("1.0.0")
+                    .loadBefore("*").build();
+            var late = new Metadata.Builder().schema(SCHEMA).id("late").name("L").version("1.0.0")
+                    .loadAfter("*").build();
             var mid1 = createMeta("mid1", "1.0.0");
             var mid2 = createMeta("mid2", "1.0.0");
 
@@ -374,8 +380,10 @@ class DefaultPluginManagerTest {
         @DisplayName("Should detect circular dependency introduced by conflicting loadBefore and loadAfter")
         void shouldFailOnConflictingSoftRules() {
             // A loadBefore B and B loadBefore A
-            var metaA = new Metadata.Builder().schema(SCHEMA).id("a").name("A").version("1.0.0").loadBefore("b").build();
-            var metaB = new Metadata.Builder().schema(SCHEMA).id("b").name("B").version("1.0.0").loadBefore("a").build();
+            var metaA = new Metadata.Builder().schema(SCHEMA).id("a").name("A").version("1.0.0")
+                    .loadBefore("b").build();
+            var metaB = new Metadata.Builder().schema(SCHEMA).id("b").name("B").version("1.0.0")
+                    .loadBefore("a").build();
 
             assertThatThrownBy(() -> manager.resolvePluginLoadOrder(List.of(metaA, metaB)))
                     .isInstanceOf(IllegalStateException.class)
@@ -419,7 +427,8 @@ class DefaultPluginManagerTest {
                     .loadAfter("*")
                     .build();
 
-            var candidates = List.of(reporter, uiService, businessLogic, metricsService, authService, dbService, coreLib);
+            var candidates = List.of(reporter, uiService, businessLogic, metricsService, authService,
+                    dbService, coreLib);
             var sorted = manager.resolvePluginLoadOrder(candidates);
 
             assertThat(sorted).hasSize(7);
@@ -467,11 +476,16 @@ class DefaultPluginManagerTest {
         @Test
         @DisplayName("Should detect multi-step indirect circular dependency across 5 plugins via soft ordering")
         void shouldDetectIndirectLongCycle() {
-            var p1 = new Metadata.Builder().schema(SCHEMA).id("p1").name("P1").version("1.0.0").loadBefore("p2").build();
-            var p2 = new Metadata.Builder().schema(SCHEMA).id("p2").name("P2").version("1.0.0").loadBefore("p3").build();
-            var p3 = new Metadata.Builder().schema(SCHEMA).id("p3").name("P3").version("1.0.0").loadBefore("p4").build();
-            var p4 = new Metadata.Builder().schema(SCHEMA).id("p4").name("P4").version("1.0.0").loadBefore("p5").build();
-            var p5 = new Metadata.Builder().schema(SCHEMA).id("p5").name("P5").version("1.0.0").loadBefore("p1").build();
+            var p1 = new Metadata.Builder().schema(SCHEMA).id("p1").name("P1").version("1.0.0")
+                    .loadBefore("p2").build();
+            var p2 = new Metadata.Builder().schema(SCHEMA).id("p2").name("P2").version("1.0.0")
+                    .loadBefore("p3").build();
+            var p3 = new Metadata.Builder().schema(SCHEMA).id("p3").name("P3").version("1.0.0")
+                    .loadBefore("p4").build();
+            var p4 = new Metadata.Builder().schema(SCHEMA).id("p4").name("P4").version("1.0.0")
+                    .loadBefore("p5").build();
+            var p5 = new Metadata.Builder().schema(SCHEMA).id("p5").name("P5").version("1.0.0")
+                    .loadBefore("p1").build();
 
             assertThatThrownBy(() -> manager.resolvePluginLoadOrder(List.of(p3, p1, p5, p2, p4)))
                     .isInstanceOf(IllegalStateException.class)
@@ -590,7 +604,7 @@ class DefaultPluginManagerTest {
     class PluginLoadingTests {
 
         @TempDir
-        Path tempDir;
+        private Path tempDir;
 
         @BeforeEach
         void initManagerForLoading() {
@@ -1242,7 +1256,8 @@ class DefaultPluginManagerTest {
 
             assertThatThrownBy(() -> manager.resolvePluginLoadOrder(List.of(metaA, metaB)))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("Plugin [plugina] requires [pluginb] matching [^2.1.0], but found version [3.0.0]");
+                    .hasMessageContaining(
+                            "Plugin [plugina] requires [pluginb] matching [^2.1.0], but found version [3.0.0]");
         }
 
         @Test
@@ -1426,7 +1441,7 @@ class DefaultPluginManagerTest {
         /**
          * Captures the descriptor passed to the stub entrypoint.
          */
-        public static PluginData initializedData;
+        private static PluginData initializedData;
 
         /**
          * Captures the descriptor supplied by the manager.
@@ -1446,7 +1461,7 @@ class DefaultPluginManagerTest {
         /**
          * Constructs a non-plugin stub for negative entrypoint tests.
          */
-        public NonPluginClass() {
+        NonPluginClass() {
         }
     }
 }

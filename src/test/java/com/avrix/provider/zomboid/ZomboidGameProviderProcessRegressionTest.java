@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /** Covers startup properties and thread-local state in isolated JVMs without game binaries. */
 class ZomboidGameProviderProcessRegressionTest {
     @TempDir
-    Path directory;
+    private Path directory;
 
     private Path game;
     private Path other;
@@ -223,7 +223,8 @@ class ZomboidGameProviderProcessRegressionTest {
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();
-                assertThat(process.waitFor(5, TimeUnit.SECONDS)).as("child must exit after forced termination").isTrue();
+                assertThat(process.waitFor(5, TimeUnit.SECONDS))
+                        .as("child must exit after forced termination").isTrue();
             }
             process.getOutputStream().close();
             process.getInputStream().close();
@@ -260,6 +261,7 @@ class ZomboidGameProviderProcessRegressionTest {
          *
          * @param args scenario name, expected validation outcome and alternate directory
          * @throws Exception if a fixture or a runtime contract fails
+         * @throws IllegalArgumentException if the scenario name is unknown
          */
         public static void main(String[] args) throws Exception {
             switch (args[0]) {

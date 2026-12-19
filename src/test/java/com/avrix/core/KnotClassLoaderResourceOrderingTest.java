@@ -36,7 +36,7 @@ class KnotClassLoaderResourceOrderingTest {
     private static final int READERS = 4;
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("A later non-indexed URL never shadows an earlier indexed URL")
@@ -143,7 +143,8 @@ class KnotClassLoaderResourceOrderingTest {
                                     acknowledgedPublication = true;
                                     publishedReads.countDown();
                                 }
-                            } while (running.get() && !Thread.currentThread().isInterrupted());
+                            }
+                            while (running.get() && !Thread.currentThread().isInterrupted());
                             assertThat(acknowledgedPublication).as("reader saw the extended classpath").isTrue();
                             return reads;
                         }));

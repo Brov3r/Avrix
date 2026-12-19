@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class DefaultPluginManagerClasspathConflictTest {
 
     @TempDir
-    Path tempRoot;
+    private Path tempRoot;
 
     private Path pluginsDirectory;
     private KnotClassLoader classLoader;

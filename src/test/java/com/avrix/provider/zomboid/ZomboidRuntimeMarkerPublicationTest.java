@@ -97,7 +97,7 @@ class ZomboidRuntimeMarkerPublicationTest {
                 Files.writeString(legacy, sentinel, StandardCharsets.US_ASCII);
                 Files.writeString(owner, sentinel, StandardCharsets.US_ASCII);
                 try (BufferedReader legacyReader = Files.newBufferedReader(legacy, StandardCharsets.US_ASCII);
-                     BufferedReader ownerReader = Files.newBufferedReader(owner, StandardCharsets.US_ASCII)) {
+                        BufferedReader ownerReader = Files.newBufferedReader(owner, StandardCharsets.US_ASCII)) {
                     runtime.refreshHeartbeat();
                     assertThat(Files.readString(legacy, StandardCharsets.US_ASCII))
                             .matches("[0-9]{20}").isNotEqualTo(sentinel);

@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ZomboidGameProviderRuntimeStateRegressionTest {
     @TempDir
-    Path directory;
+    private Path directory;
 
     private final Map<String, String> originalProperties = new HashMap<>();
 

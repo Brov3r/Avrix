@@ -224,8 +224,8 @@ class PluginArchiveSnapshotTest {
 
         try (PluginManagerRegressionFixtures.Session state =
                      PluginManagerRegressionFixtures.session(tempRoot, false)) {
-            state.manager.loadPlugins();
-            PluginData first = state.manager.findPlugin("snapshot-resource").orElseThrow();
+            state.manager().loadPlugins();
+            PluginData first = state.manager().findPlugin("snapshot-resource").orElseThrow();
 
             assertThat(first.readResourceString(RESOURCE_NAME)).contains(ORIGINAL_VALUE);
         }
@@ -234,8 +234,8 @@ class PluginArchiveSnapshotTest {
 
         try (PluginManagerRegressionFixtures.Session state =
                      PluginManagerRegressionFixtures.session(tempRoot, false)) {
-            state.manager.loadPlugins();
-            PluginData second = state.manager.findPlugin("snapshot-resource").orElseThrow();
+            state.manager().loadPlugins();
+            PluginData second = state.manager().findPlugin("snapshot-resource").orElseThrow();
 
             assertThat(second.hasResource(RESOURCE_NAME)).isTrue();
             assertThat(second.readResourceString(RESOURCE_NAME)).contains(REPLACED_VALUE);

@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ZomboidRuntimeMarkerTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     /**
      * Verifies that activation creates one marker and deactivation removes it.

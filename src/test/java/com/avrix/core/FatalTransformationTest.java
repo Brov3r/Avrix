@@ -20,7 +20,9 @@ public class FatalTransformationTest {
     public void shouldRethrowVmFailureInLenientMode() throws Exception {
         var failure = new SimulatedVmFailure();
         try (var loader = new KnotClassLoader(new URL[0], getClass().getClassLoader())) {
-            loader.setClassTransformer((name, bytes) -> { throw failure; });
+            loader.setClassTransformer((name, bytes) -> {
+                throw failure;
+            });
             assertThatThrownBy(() -> loader.transformClass("example.Target", new byte[0])).isSameAs(failure);
         }
     }

@@ -51,7 +51,8 @@ class LoaderContextTest {
         RecordingGameProvider gameProvider = new RecordingGameProvider();
         gameProvider.failLaunch = true;
         try (KnotClassLoader classLoader = newClassLoader();
-                LoaderContext context = new LoaderContext(classLoader, gameProvider, null, new RecordingPluginManager())) {
+                LoaderContext context = new LoaderContext(classLoader, gameProvider, null,
+                        new RecordingPluginManager())) {
             assertThatThrownBy(() -> context.launch(new String[]{"-test"}))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("simulated launch failure");
@@ -68,7 +69,8 @@ class LoaderContextTest {
         IllegalArgumentException afterLaunchFailure = new IllegalArgumentException("simulated after launch failure");
         gameProvider.afterLaunchFailure = afterLaunchFailure;
         try (KnotClassLoader classLoader = newClassLoader();
-                LoaderContext context = new LoaderContext(classLoader, gameProvider, null, new RecordingPluginManager())) {
+                LoaderContext context = new LoaderContext(classLoader, gameProvider, null,
+                        new RecordingPluginManager())) {
             assertThatThrownBy(() -> context.launch(new String[]{"-test"}))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("simulated launch failure")
@@ -85,7 +87,8 @@ class LoaderContextTest {
         gameProvider.launchFailure = failure;
         gameProvider.afterLaunchFailure = failure;
         try (KnotClassLoader classLoader = newClassLoader();
-                LoaderContext context = new LoaderContext(classLoader, gameProvider, null, new RecordingPluginManager())) {
+                LoaderContext context = new LoaderContext(classLoader, gameProvider, null,
+                        new RecordingPluginManager())) {
             assertThatThrownBy(() -> context.launch(new String[]{"-test"}))
                     .isSameAs(failure)
                     .satisfies(throwable -> assertThat(throwable.getSuppressed()).isEmpty());
@@ -100,7 +103,8 @@ class LoaderContextTest {
         SimulatedVmFailure fatal = new SimulatedVmFailure();
         gameProvider.afterLaunchFailure = fatal;
         try (KnotClassLoader classLoader = newClassLoader();
-                LoaderContext context = new LoaderContext(classLoader, gameProvider, null, new RecordingPluginManager())) {
+                LoaderContext context = new LoaderContext(classLoader, gameProvider, null,
+                        new RecordingPluginManager())) {
             assertThatThrownBy(() -> context.launch(new String[]{"-test"})).isSameAs(fatal);
         }
     }

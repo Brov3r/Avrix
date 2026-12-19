@@ -33,7 +33,7 @@ class PluginDataTest {
     private static final int SCHEMA = Constants.METADATA_SCHEMA;
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private Path sampleJarPath;
     private Metadata standardMetadata;
@@ -377,12 +377,12 @@ class PluginDataTest {
             var metaA1 = new Metadata.Builder().schema(SCHEMA).id("mod-a").name("A").version("1.0.0").build();
             var metaA2 = new Metadata.Builder().schema(SCHEMA).id("mod-a").name("A").version("1.0.0").build();
             var metaB = new Metadata.Builder().schema(SCHEMA).id("mod-b").name("B").version("1.0.0").build();
-            var metaA_v2 = new Metadata.Builder().schema(SCHEMA).id("mod-a").name("A").version("2.0.0").build();
+            var metaAV2 = new Metadata.Builder().schema(SCHEMA).id("mod-a").name("A").version("2.0.0").build();
 
             var plugin1 = new PluginData(sampleJarPath, null, null, metaA1);
             var plugin2 = new PluginData(metaA2);
             var pluginDiffId = new PluginData(sampleJarPath, null, null, metaB);
-            var pluginDiffVersion = new PluginData(sampleJarPath, null, null, metaA_v2);
+            var pluginDiffVersion = new PluginData(sampleJarPath, null, null, metaAV2);
 
             assertThat(plugin1).isEqualTo(plugin2);
             assertThat(plugin1.hashCode()).isEqualTo(plugin2.hashCode());

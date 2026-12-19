@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ZomboidModPluginSourceParallelScanTest {
 
     @TempDir
-    Path directory;
+    private Path directory;
 
     /**
      * Verifies that probing many mod directories preserves declaration and traversal order.

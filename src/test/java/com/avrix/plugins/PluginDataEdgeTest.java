@@ -30,7 +30,7 @@ class PluginDataEdgeTest {
     private static final int SCHEMA = Constants.METADATA_SCHEMA;
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private Path jarPath;
     private Metadata metadata;

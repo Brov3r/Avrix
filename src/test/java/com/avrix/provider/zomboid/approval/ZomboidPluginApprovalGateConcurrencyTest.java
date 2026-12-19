@@ -45,7 +45,7 @@ class ZomboidPluginApprovalGateConcurrencyTest {
     private static final int DECISIONS_PER_BATCH = 5;
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Concurrent evaluate/flush is thread-safe and keeps allow decisions consistent")
@@ -193,7 +193,9 @@ class ZomboidPluginApprovalGateConcurrencyTest {
     }
 
     private enum Mode {
+        /** Returns allow decisions for every pending hash in the batch. */
         ALLOW_ALL,
+        /** Returns allow decisions for only the first hash in the batch. */
         LIMITED
     }
 

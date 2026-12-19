@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DefaultPluginManagerLoadResultsTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Second loadPlugins() keeps reporting already loaded plugins")

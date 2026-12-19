@@ -27,7 +27,6 @@ import java.io.IOException;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.lang.reflect.Field;
 import java.net.URL;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
@@ -49,7 +48,7 @@ class CrossPluginMixinIntegrationTest {
     private static final int SCHEMA = Constants.METADATA_SCHEMA;
 
     @TempDir(cleanup = CleanupMode.ALWAYS)
-    Path tempDir;
+    private Path tempDir;
 
     private KnotClassLoader knotClassLoader;
     private MixinTransformer mixinTransformer;
@@ -64,7 +63,7 @@ class CrossPluginMixinIntegrationTest {
         URLConnection.setDefaultUseCaches("jar", false);
         URLConnection.setDefaultUseCaches("file", false);
 
-        PluginAEntrypoint.executionResult = null;
+        PluginAEntrypoint.resetExecutionResult();
 
         this.knotClassLoader = new KnotClassLoader(new URL[0], getClass().getClassLoader());
 
@@ -101,7 +100,7 @@ class CrossPluginMixinIntegrationTest {
                 mixinTransformer = null;
                 knotClassLoader = null;
                 pluginManager = null;
-                PluginAEntrypoint.executionResult = null;
+                PluginAEntrypoint.resetExecutionResult();
                 URLConnection.setDefaultUseCaches("jar", originalJarUseCaches);
                 URLConnection.setDefaultUseCaches("file", originalFileUseCaches);
             }
@@ -163,8 +162,7 @@ class CrossPluginMixinIntegrationTest {
         assertThat(loadedEntrypointClass.getClassLoader()).isSameAs(knotClassLoader);
         assertThat(loadedEntrypointClass.getProtectionDomain().getCodeSource().getLocation())
                 .isEqualTo(pluginAJar.toURI().toURL());
-        Field resultField = loadedEntrypointClass.getField("executionResult");
-        String runtimeResult = (String) resultField.get(null);
+        String runtimeResult = (String) loadedEntrypointClass.getMethod("getExecutionResult").invoke(null);
 
         assertThat(runtimeResult)
                 .isEqualTo("INTERCEPTED_BY_PLUGIN_B: InputData")

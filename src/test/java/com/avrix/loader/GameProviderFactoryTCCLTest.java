@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class GameProviderFactoryTCCLTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private ClassLoader originalContextClassLoader;
 

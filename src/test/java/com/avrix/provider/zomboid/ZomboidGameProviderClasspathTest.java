@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ZomboidGameProviderClasspathTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private String previousGameDir;
     private String previousEnvironment;

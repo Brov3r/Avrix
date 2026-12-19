@@ -52,7 +52,7 @@ class KnotClassLoaderEdgeTest {
     private static final ClassLoader PARENT = KnotClassLoaderEdgeTest.class.getClassLoader();
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should ignore duplicate native path registrations")
@@ -261,7 +261,7 @@ class KnotClassLoaderEdgeTest {
     @DisplayName("Should reuse the resource connection to resolve the code source")
     void shouldReuseResourceConnectionForCodeSource() throws Exception {
         byte[] classBytes = readClassBytes(TargetGameService.class.getName());
-        URL expectedJarUrl = new URL("https", "example.invalid", "/expected.jar");
+        URL expectedJarUrl = URI.create("https://example.invalid/expected.jar").toURL();
         AtomicInteger opens = new AtomicInteger();
         URL resource = rawCharacterJarUrl(classBytes, expectedJarUrl, opens);
 

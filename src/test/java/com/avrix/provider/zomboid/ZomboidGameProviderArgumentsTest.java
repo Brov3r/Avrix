@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ZomboidGameProviderArgumentsTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private String originalCacheDirectory;
     private String originalServerName;

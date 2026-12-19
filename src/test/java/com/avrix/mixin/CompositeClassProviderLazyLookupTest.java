@@ -30,14 +30,14 @@ class CompositeClassProviderLazyLookupTest {
     private static final String RESOURCE = NAME.replace('.', '/') + ".class";
 
     @TempDir
-    Path directory;
+    private Path directory;
 
     @Test
     void shouldAvoidParentProbesForLocalHitsAndSourceRevalidation() throws Exception {
         byte[] bytes = fixture("local");
         Path local = write("local", bytes);
         try (CountingParent parent = new CountingParent(new URL[0]);
-             CountingKnot loader = loader(local, parent, ClassLoadingPolicy.defaults())) {
+                CountingKnot loader = loader(local, parent, ClassLoadingPolicy.defaults())) {
             CompositeClassProvider provider = new CompositeClassProvider(loader);
             byte[] cached = provider.getClass(NAME);
             assertThat(cached).isEqualTo(bytes);
@@ -54,7 +54,7 @@ class CompositeClassProviderLazyLookupTest {
         Path parentRoot = write("parent", expected);
         Path local = write("local", fixture("local"));
         try (CountingParent parent = new CountingParent(new URL[]{parentRoot.toUri().toURL()});
-             CountingKnot loader = loader(local, parent, delegatedPolicy())) {
+                CountingKnot loader = loader(local, parent, delegatedPolicy())) {
             assertThat(new CompositeClassProvider(loader).getClass(NAME)).isEqualTo(expected);
             assertThat(parent.lookups).isEqualTo(1);
             assertThat(loader.indexLookups).isZero();
@@ -68,7 +68,7 @@ class CompositeClassProviderLazyLookupTest {
         Path parentRoot = write("parent", expected);
         AtomicInteger failedReads = new AtomicInteger();
         try (CountingParent parent = new CountingParent(new URL[]{parentRoot.toUri().toURL()});
-             CountingKnot loader = loader(null, parent, ClassLoadingPolicy.defaults())) {
+                CountingKnot loader = loader(null, parent, ClassLoadingPolicy.defaults())) {
             loader.localOverride = unreadable(failedReads);
             CompositeClassProvider provider = new CompositeClassProvider(loader);
             assertThat(provider.getClass(NAME)).isEqualTo(expected);
@@ -85,7 +85,7 @@ class CompositeClassProviderLazyLookupTest {
         Path local = write("local", expected);
         AtomicInteger failedReads = new AtomicInteger();
         try (CountingParent parent = new CountingParent(new URL[0]);
-             CountingKnot loader = loader(local, parent, delegatedPolicy())) {
+                CountingKnot loader = loader(local, parent, delegatedPolicy())) {
             parent.resourceOverride = unreadable(failedReads);
             assertThat(new CompositeClassProvider(loader).getClass(NAME)).isEqualTo(expected);
             assertThat(failedReads.get()).isEqualTo(1);
@@ -99,7 +99,7 @@ class CompositeClassProviderLazyLookupTest {
         AtomicInteger failedReads = new AtomicInteger();
         URL unreadable = unreadable(failedReads);
         try (CountingParent parent = new CountingParent(new URL[0]);
-             CountingKnot loader = loader(null, parent, delegatedPolicy())) {
+                CountingKnot loader = loader(null, parent, delegatedPolicy())) {
             parent.resourceOverride = unreadable;
             loader.localOverride = unreadable;
             assertThatThrownBy(() -> new CompositeClassProvider(loader).getClass(NAME))
@@ -114,7 +114,7 @@ class CompositeClassProviderLazyLookupTest {
         Path local = write("local", fixture("local"));
         AtomicInteger failedReads = new AtomicInteger();
         try (CountingParent parent = new CountingParent(new URL[]{parentRoot.toUri().toURL()});
-             CountingKnot loader = loader(null, parent, ClassLoadingPolicy.defaults())) {
+                CountingKnot loader = loader(null, parent, ClassLoadingPolicy.defaults())) {
             assertThat(Class.forName(NAME, false, loader).getClassLoader()).isSameAs(parent);
             loader.addURL(local.toUri().toURL(), false);
             parent.resourceOverride = unreadable(failedReads);

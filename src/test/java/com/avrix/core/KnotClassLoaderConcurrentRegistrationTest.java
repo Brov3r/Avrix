@@ -31,7 +31,7 @@ class KnotClassLoaderConcurrentRegistrationTest {
     private static final int RESOURCES_PER_WORKER = 25;
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     /**
      * Registers URLs and resolves resources from several threads at once, checking that no lookup fails or observes

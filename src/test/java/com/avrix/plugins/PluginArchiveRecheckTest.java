@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PluginArchiveRecheckTest {
 
     @TempDir
-    Path tempRoot;
+    private Path tempRoot;
 
     private final List<String> registeredMixins = new ArrayList<>();
     private final MixinRegistrar mixinRegistrar = registeredMixins::add;

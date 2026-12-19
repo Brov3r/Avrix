@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ZomboidGameProviderEntrypointInitializationTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should not initialize the entrypoint while holding the launch monitor")
@@ -59,7 +59,8 @@ class ZomboidGameProviderEntrypointInitializationTest {
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();
-                assertThat(process.waitFor(5, TimeUnit.SECONDS)).as("child must exit after forced termination").isTrue();
+                assertThat(process.waitFor(5, TimeUnit.SECONDS))
+                        .as("child must exit after forced termination").isTrue();
             }
             process.getOutputStream().close();
             process.getInputStream().close();

@@ -171,7 +171,7 @@ class ZomboidConsoleApprovalFrontendTest {
         PrintStream originalOut = System.out;
         ByteArrayOutputStream prompts = new ByteArrayOutputStream();
         try (var promptStream = new PrintStream(prompts, true, StandardCharsets.UTF_8);
-             var redirectedStream = new PrintStream(OutputStream.nullOutputStream(), true, StandardCharsets.UTF_8)) {
+                var redirectedStream = new PrintStream(OutputStream.nullOutputStream(), true, StandardCharsets.UTF_8)) {
             System.setIn(new ByteArrayInputStream("n\nn\n".getBytes(StandardCharsets.UTF_8)));
             System.setOut(promptStream);
 

@@ -34,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Isolated("Temporarily changes the version resolver logger")
 class ZomboidVersionResolverRegressionTest {
     @TempDir
-    Path directory;
+    private Path directory;
 
     @Test
     void shouldKeepGameVersionAndReportCorruptedGitRevisionBytecode() throws Exception {
@@ -139,8 +139,8 @@ class ZomboidVersionResolverRegressionTest {
     private Path writeArchiveWithCorruptedGitVersion(Path sourceArchive) throws Exception {
         Path corruptedArchive = directory.resolve("projectzomboid-bytecode.jar");
         try (JarFile jarFile = new JarFile(sourceArchive.toFile(), false);
-             OutputStream outputStream = Files.newOutputStream(corruptedArchive);
-             JarOutputStream target = new JarOutputStream(outputStream)) {
+                OutputStream outputStream = Files.newOutputStream(corruptedArchive);
+                JarOutputStream target = new JarOutputStream(outputStream)) {
             Enumeration<JarEntry> entries = jarFile.entries();
             while (entries.hasMoreElements()) {
                 JarEntry entry = entries.nextElement();

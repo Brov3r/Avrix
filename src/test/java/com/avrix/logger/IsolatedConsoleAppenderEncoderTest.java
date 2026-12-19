@@ -294,7 +294,8 @@ class IsolatedConsoleAppenderEncoderTest {
                 if (!release.await(10, TimeUnit.SECONDS)) {
                     throw new AssertionError("The encoder was not released before the deadline");
                 }
-                byte[] message = (event.getLevel() + " " + event.getFormattedMessage()).getBytes(StandardCharsets.UTF_8);
+                String messageText = event.getLevel() + " " + event.getFormattedMessage();
+                byte[] message = messageText.getBytes(StandardCharsets.UTF_8);
                 Arrays.fill(shared, (byte) '\n');
                 System.arraycopy(message, 0, shared, 0, message.length);
                 return shared;

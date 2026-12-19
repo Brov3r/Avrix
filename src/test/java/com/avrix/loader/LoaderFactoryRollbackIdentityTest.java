@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class LoaderFactoryRollbackIdentityTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should clean up registrations and context class loader when close fails fatally during rollback")
@@ -139,7 +139,7 @@ class LoaderFactoryRollbackIdentityTest {
                     .map(Class::getName)
                     .sorted()
                     .toList()));
-            result.setProperty("closeCalls", Integer.toString(TestGameProvider.closeCalls));
+            result.setProperty("closeCalls", Integer.toString(TestGameProvider.getCloseCalls()));
             result.setProperty("loaderReplacementPreserved", Boolean.toString(
                     ServiceManager.contains(LoaderProvider.class)
             ));

@@ -101,8 +101,8 @@ public class ApprovalProtocolLimitsTest {
                 .isInstanceOf(IOException.class).hasMessageContaining("decoded length");
 
         var decision = new ZomboidApprovalDecision("a".repeat(64), true);
-        assertThatThrownBy(() -> ZomboidApprovalBatch.writeResponse(new StringWriter(), new ZomboidApprovalResponse(false,
-                Collections.nCopies(ApprovalLimits.MAX_ENTRIES + 1, decision))))
+        assertThatThrownBy(() -> ZomboidApprovalBatch.writeResponse(new StringWriter(),
+                new ZomboidApprovalResponse(false, Collections.nCopies(ApprovalLimits.MAX_ENTRIES + 1, decision))))
                 .isInstanceOf(IOException.class).hasMessageContaining("batch exceeds");
         assertThatThrownBy(() -> ZomboidApprovalBatch.readResponse(new StringReader("RESP\t1\nPERSIST\t0\n"
                 + ("DECISION\t" + decision.sha256() + "\t1\n").repeat(ApprovalLimits.MAX_ENTRIES + 1) + "END\n")))

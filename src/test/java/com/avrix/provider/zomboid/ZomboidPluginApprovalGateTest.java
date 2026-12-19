@@ -44,7 +44,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ZomboidPluginApprovalGateTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private Path configRoot;
     private Path pluginJar;
@@ -756,8 +756,10 @@ class ZomboidPluginApprovalGateTest {
         assertThat(gate.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.PENDING);
         assertThat(approvalsFile).doesNotExist();
         ZomboidPluginApprovalGate reloaded = service(Environment.CLIENT, "deny-new", null);
-        assertThat(reloaded.evaluate(archive(), metadata(), knownHash.get())).isEqualTo(PluginApprovalGate.Status.DENIED);
-        assertThat(reloaded.evaluate(archive(), metadata(), "f".repeat(64))).isEqualTo(PluginApprovalGate.Status.DENIED);
+        assertThat(reloaded.evaluate(archive(), metadata(), knownHash.get()))
+                .isEqualTo(PluginApprovalGate.Status.DENIED);
+        assertThat(reloaded.evaluate(archive(), metadata(), "f".repeat(64)))
+                .isEqualTo(PluginApprovalGate.Status.DENIED);
     }
 
     @Test

@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Covers configuration and manifest parsing through the public discovery contract. */
 class ZomboidModConfigurationDiscoveryTest {
     @TempDir
-    Path directory;
+    private Path directory;
 
     @ParameterizedTest
     @EnumSource(value = Environment.class, names = {"CLIENT", "SERVER"})

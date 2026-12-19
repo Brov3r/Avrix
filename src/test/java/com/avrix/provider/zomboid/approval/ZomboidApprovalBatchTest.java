@@ -106,7 +106,8 @@ class ZomboidApprovalBatchTest {
 
         StringWriter responseWriter = new StringWriter();
         ZomboidApprovalBatch.writeResponse(responseWriter, new ZomboidApprovalResponse(false, List.of()));
-        ZomboidApprovalResponse response = ZomboidApprovalBatch.readResponse(new StringReader(responseWriter.toString()));
+        ZomboidApprovalResponse response = ZomboidApprovalBatch.readResponse(
+                new StringReader(responseWriter.toString()));
         assertThat(response.persist()).isFalse();
         assertThat(response.decisions()).isEmpty();
     }
@@ -130,7 +131,8 @@ class ZomboidApprovalBatchTest {
     @Test
     @DisplayName("Should reject a malformed entry")
     void shouldRejectMalformedEntry() {
-        assertThatThrownBy(() -> ZomboidApprovalBatch.readRequest(new StringReader("REQ\t1\nENTRY\tonly-one-field\nEND\n")))
+        assertThatThrownBy(() -> ZomboidApprovalBatch.readRequest(
+                new StringReader("REQ\t1\nENTRY\tonly-one-field\nEND\n")))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("Malformed");
     }

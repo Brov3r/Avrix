@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class MixinGeneratedClassesTest {
 
     @TempDir
-    Path directory;
+    private Path directory;
 
     @Test
     void shouldGenerateModifyArgsClassesWithoutDuplicatingParentRuntime() throws Exception {
@@ -321,7 +321,9 @@ class MixinGeneratedClassesTest {
         for (Map.Entry<String, String> source : sources.entrySet()) {
             Path file = directory.resolve("src").resolve((root + source.getKey()).replace('.', '/') + ".java");
             Files.createDirectories(file.getParent());
-            Files.writeString(file, source.getValue().replace("$INTERNAL", root.replace('.', '/')).replace("$ROOT", root));
+            Files.writeString(file, source.getValue()
+                    .replace("$INTERNAL", root.replace('.', '/'))
+                    .replace("$ROOT", root));
             files.add(file);
         }
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();

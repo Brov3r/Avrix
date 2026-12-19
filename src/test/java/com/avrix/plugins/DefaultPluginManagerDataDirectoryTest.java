@@ -37,7 +37,7 @@ class DefaultPluginManagerDataDirectoryTest {
     private static final List<PluginData> CAPTURED = new CopyOnWriteArrayList<>();
 
     @TempDir
-    Path tempRoot;
+    private Path tempRoot;
 
     private Path pluginsDirectory;
     private KnotClassLoader classLoader;

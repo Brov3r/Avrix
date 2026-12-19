@@ -46,9 +46,9 @@ class ZomboidRuntimeMarkerProcessTest {
         Path lua = Files.createDirectories(cache.resolve("Lua"));
         Path registry = lua.resolve(ZomboidRuntimeMarker.REGISTRY_NAME);
         try (Child first = startChild("first", cache, true);
-             Child second = startChild("second", cache, true);
-             FileChannel channel = FileChannel.open(lua.resolve("avrix-sessions.lock"),
-                     StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+                Child second = startChild("second", cache, true);
+                FileChannel channel = FileChannel.open(lua.resolve("avrix-sessions.lock"),
+                        StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
             try (FileLock lock = channel.lock()) {
                 assertThat(lock.isValid()).isTrue();
                 assertThat(first.request("PROBE_LOCK")).isEqualTo("CONTENDED");
@@ -314,12 +314,14 @@ class ZomboidRuntimeMarkerProcessTest {
          *
          * @param args isolated cache root followed by whether activation waits for a protocol command
          * @throws Exception if marker publication or protocol IO fails
+         * @throws IllegalArgumentException if the protocol command is unknown
          */
         public static void main(String[] args) throws Exception {
             Path cache = Path.of(args[0]);
             try (var runtime = new ZomboidRuntimeMarker();
-                 var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-                 var output = new PrintWriter(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8)) {
+                    var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+                    var output = new PrintWriter(new FileOutputStream(FileDescriptor.out), true,
+                            StandardCharsets.UTF_8)) {
                 String pid = Long.toString(ProcessHandle.current().pid());
                 Path ownMarker = null;
                 if (!Boolean.parseBoolean(args[1])) {
@@ -338,7 +340,7 @@ class ZomboidRuntimeMarkerProcessTest {
                         case "PROBE_LOCK" -> {
                             try (FileChannel channel = FileChannel.open(cache.resolve("Lua")
                                     .resolve("avrix-sessions.lock"), StandardOpenOption.WRITE);
-                                 FileLock lock = channel.tryLock()) {
+                                    FileLock lock = channel.tryLock()) {
                                 output.println(lock == null ? "CONTENDED" : "UNEXPECTEDLY_ACQUIRED");
                             }
                         }
@@ -378,7 +380,7 @@ class ZomboidRuntimeMarkerProcessTest {
             Path lua = cache.resolve("Lua");
             // Do not impose a Windows delete-sharing requirement on an independently publishing owner.
             try (FileChannel channel = FileChannel.open(lua.resolve("avrix-sessions.lock"), StandardOpenOption.WRITE);
-                 FileLock lock = channel.lock()) {
+                    FileLock lock = channel.lock()) {
                 assertThat(lock.isValid()).isTrue();
                 List<String> records = readOwners(lua.resolve(ZomboidRuntimeMarker.REGISTRY_NAME));
                 String pid = Long.toString(ProcessHandle.current().pid());

@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MixinOwnerDecorationTest {
 
     @TempDir
-    Path tempRoot;
+    private Path tempRoot;
 
     /**
      * Verifies that a mixin registered through the plugin manager is decorated with the manifest plugin ID.

@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PluginManagerUserPluginsTest {
 
     @TempDir
-    Path tempDirectory;
+    private Path tempDirectory;
 
     /**
      * Shows that filtering excludes plugins whose archive no longer exists.

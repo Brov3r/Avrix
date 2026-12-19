@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ZomboidGameProviderLifecycleTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     private String originalUserDir;
     private String originalJavaLibraryPath;

@@ -87,7 +87,8 @@ public class ZomboidWorkingDirectoryIntegrationTest {
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();
-                assertThat(process.waitFor(5, TimeUnit.SECONDS)).as("child must exit after forced termination").isTrue();
+                assertThat(process.waitFor(5, TimeUnit.SECONDS))
+                        .as("child must exit after forced termination").isTrue();
             }
             process.getOutputStream().close();
             process.getInputStream().close();
@@ -176,6 +177,7 @@ public class ZomboidWorkingDirectoryIntegrationTest {
          *
          * @param args unused game arguments
          * @throws Exception if relative media lookup fails
+         * @throws IllegalStateException if the runtime marker was not published before game startup
          */
         public static void main(String[] args) throws Exception {
             Path lua = Path.of(System.getProperty(ZomboidConstants.CACHE_DIR_PROPERTY)).resolve("Lua");

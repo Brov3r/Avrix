@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class KnotClassLoaderIndexTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should return an indexed class resource")
@@ -143,7 +143,7 @@ class KnotClassLoaderIndexTest {
 
         URL jarUrl = jar.toUri().toURL();
         try (KnotClassLoader loader = new KnotClassLoader(new URL[0], ClassLoader.getPlatformClassLoader());
-             URLClassLoader standard = new URLClassLoader(new URL[]{jarUrl}, ClassLoader.getPlatformClassLoader())) {
+                URLClassLoader standard = new URLClassLoader(new URL[]{jarUrl}, ClassLoader.getPlatformClassLoader())) {
             loader.addURL(jarUrl, true);
 
             URL resource = loader.findResource(classPath);

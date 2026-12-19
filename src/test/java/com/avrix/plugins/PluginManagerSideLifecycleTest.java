@@ -38,7 +38,7 @@ import static org.assertj.core.groups.Tuple.tuple;
 class PluginManagerSideLifecycleTest {
 
     @TempDir
-    Path pluginsDirectory;
+    private Path pluginsDirectory;
 
     private final List<DefaultPluginManager> managers = new ArrayList<>();
     private final List<KnotClassLoader> classLoaders = new ArrayList<>();

@@ -18,7 +18,13 @@ import java.util.List;
  */
 public class MixinPlugin implements Plugin {
 
-    /** {@inheritDoc} */
+    /**
+     * Initializes the generated mixin plugin and verifies the transformed target output.
+     *
+     * @param pluginData plugin metadata and resources provided by the loader
+     * @throws IllegalStateException if required resources are missing or the mixin result is unexpected
+     * @throws UncheckedIOException if a required plugin resource cannot be read
+     */
     @Override
     public void onInitialize(PluginData pluginData) {
         try {
@@ -37,7 +43,9 @@ public class MixinPlugin implements Plugin {
                 throw new IllegalStateException("Target method returned an unexpected value: " + result);
             }
             if (!trace.contains("BASE:" + payload)) {
-                throw new IllegalStateException("Target method body did not execute for plugin [" + pluginData.id() + "]");
+                throw new IllegalStateException(
+                        "Target method body did not execute for plugin [" + pluginData.id() + "]"
+                );
             }
             if (!trace.contains("MIXIN:" + payload)) {
                 throw new IllegalStateException("Mixin was not applied for plugin [" + pluginData.id() + "]");

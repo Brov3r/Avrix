@@ -86,7 +86,7 @@ final class VersionJarFixture {
     private static Path writeArchive(Path directory, byte[] coreClass, String revision) throws IOException {
         Path archive = directory.resolve("projectzomboid.jar");
         try (OutputStream outputStream = Files.newOutputStream(archive);
-             JarOutputStream jarOutputStream = new JarOutputStream(outputStream)) {
+                JarOutputStream jarOutputStream = new JarOutputStream(outputStream)) {
             jarOutputStream.putNextEntry(new JarEntry("zombie/core/Core.class"));
             jarOutputStream.write(coreClass);
             jarOutputStream.closeEntry();

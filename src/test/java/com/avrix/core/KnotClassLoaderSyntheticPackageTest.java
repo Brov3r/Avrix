@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class KnotClassLoaderSyntheticPackageTest {
 
     @TempDir
-    Path directory;
+    private Path directory;
 
     @Test
     void shouldKeepExistingTransformerLambdasCompatibleWithMissingClasses() throws Exception {

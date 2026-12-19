@@ -34,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class CompositeClassProviderLifecycleRegressionTest {
 
     @TempDir
-    Path tempDir;
+    private Path tempDir;
 
     @Test
     @DisplayName("Should read both JAR classes before close and reject uninitiated cached classes after close")
@@ -166,8 +166,8 @@ class CompositeClassProviderLifecycleRegressionTest {
 
         try (KnotClassLoader loader = new KnotClassLoader(
                 new URL[]{jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader());
-             URLClassLoader standard = new URLClassLoader(
-                     new URL[]{jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
+                URLClassLoader standard = new URLClassLoader(
+                        new URL[]{jar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
             assertThat(loader.readClassBytes(runtimeUrl)).isEqualTo(versionedBytes);
             assertThat(loader.readClassBytes(jarEntryUrl(jar, versionedResource))).isEqualTo(versionedBytes);
 

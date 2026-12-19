@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class DefaultPluginManagerRuntimeRegistryTest {
     @TempDir
-    Path root;
+    private Path root;
 
     @ParameterizedTest
     @ValueSource(strings = {"base", Constants.LOADER_ID, TestGameProvider.ID})
@@ -39,21 +39,22 @@ class DefaultPluginManagerRuntimeRegistryTest {
                 new KnotClassLoader(new URL[0], getClass().getClassLoader()), registered::add)) {
             if ("base".equals(dependency)) {
                 Path base = jar(root.resolve("base.jar"), "base", "1.0.0", "", Map.of());
-                state.manager.loadPlugin(new PluginData(base, null, null, metadata("base", "1.0.0").build()));
+                state.manager().loadPlugin(new PluginData(base, null, null, metadata("base", "1.0.0").build()));
             }
             Path child = jar(root.resolve("child.jar"), "child", "1.0.0", "", Map.of());
             Metadata declared = metadata("child", "1.0.0").dependencies(Map.of(dependency, ">=99.0.0"))
                     .mixins(List.of("regression.ChildMixin")).entrypoint("regression.NeverStarted").build();
-            List<URL> before = List.of(state.loader.getURLs());
+            List<URL> before = List.of(state.loader().getURLs());
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(child, null, null, declared)))
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(child, null, null, declared)))
                     .hasRootCauseInstanceOf(IllegalStateException.class)
                     .rootCause().hasMessageContaining(dependency).hasMessageContaining(">=99.0.0")
                     .hasMessageContaining("loaded version");
 
-            assertThat(state.manager.isLoaded("child")).isFalse();
-            assertThat(state.manager.findLoadResult("child").orElseThrow().status()).isEqualTo(PluginLoadStatus.FAILED);
-            assertThat(state.loader.getURLs()).containsExactlyElementsOf(before);
+            assertThat(state.manager().isLoaded("child")).isFalse();
+            assertThat(state.manager().findLoadResult("child").orElseThrow().status())
+                    .isEqualTo(PluginLoadStatus.FAILED);
+            assertThat(state.loader().getURLs()).containsExactlyElementsOf(before);
             assertThat(registered).isEmpty();
         }
     }
@@ -62,16 +63,17 @@ class DefaultPluginManagerRuntimeRegistryTest {
     void shouldAcceptCompatibleUserAndCoreDependenciesOnTrustedDirectLoad() throws Exception {
         try (var state = session(root, false)) {
             Path base = jar(root.resolve("base.jar"), "base", "1.2.3", "", Map.of());
-            state.manager.loadPlugin(new PluginData(base, null, null, metadata("base", "1.2.3").build()));
+            state.manager().loadPlugin(new PluginData(base, null, null, metadata("base", "1.2.3").build()));
             Path child = jar(root.resolve("child.jar"), "child", "1.0.0", "", Map.of());
-            String loaderVersion = state.manager.findPlugin(Constants.LOADER_ID).orElseThrow().metadata().version();
+            String loaderVersion = state.manager().findPlugin(Constants.LOADER_ID).orElseThrow().metadata().version();
             Metadata declared = metadata("child", "1.0.0").dependencies(Map.of(
                     "base", "^1.0.0", TestGameProvider.ID, "1.0.0", Constants.LOADER_ID, loaderVersion)).build();
 
-            state.manager.loadPlugin(new PluginData(child, null, null, declared));
+            state.manager().loadPlugin(new PluginData(child, null, null, declared));
 
-            assertThat(state.manager.findPlugin("child").orElseThrow().metadata()).isSameAs(declared);
-            assertThat(state.manager.findLoadResult("child").orElseThrow().status()).isEqualTo(PluginLoadStatus.LOADED);
+            assertThat(state.manager().findPlugin("child").orElseThrow().metadata()).isSameAs(declared);
+            assertThat(state.manager().findLoadResult("child").orElseThrow().status())
+                    .isEqualTo(PluginLoadStatus.LOADED);
         }
     }
 
@@ -79,16 +81,16 @@ class DefaultPluginManagerRuntimeRegistryTest {
     @ValueSource(strings = {Constants.LOADER_ID, TestGameProvider.ID})
     void shouldRejectPhysicalContainersClaimingCoreIds(String id) throws Exception {
         try (var state = session(root, false)) {
-            PluginData original = state.manager.findPlugin(id).orElseThrow();
+            PluginData original = state.manager().findPlugin(id).orElseThrow();
             Path fake = jar(root.resolve("fake.jar"), id, "99.0.0", "", Map.of());
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(fake, null, null,
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(fake, null, null,
                     metadata(id, "99.0.0").build()))).hasRootCauseMessage(
                     "Plugin ID [" + id + "] is reserved for a core component");
 
-            assertThat(state.manager.findPlugin(id).orElseThrow()).isSameAs(original);
+            assertThat(state.manager().findPlugin(id).orElseThrow()).isSameAs(original);
             assertThat(original.isSynthetic()).isTrue();
-            assertThat(state.loader.getURLs()).isEmpty();
+            assertThat(state.loader().getURLs()).isEmpty();
         }
     }
 
@@ -97,14 +99,14 @@ class DefaultPluginManagerRuntimeRegistryTest {
     void shouldResolvePreviouslyLoadedDependencyOutsideScan(boolean strict) throws Exception {
         try (var state = session(root, strict)) {
             Path base = jar(root.resolve("base.jar"), "base", "1.0.0", "", Map.of());
-            state.manager.loadPlugin(new PluginData(base, null, null, metadata("base", "1.0.0").build()));
-            jar(state.directory.resolve("child.jar"), "child", "1.0.0",
+            state.manager().loadPlugin(new PluginData(base, null, null, metadata("base", "1.0.0").build()));
+            jar(state.directory().resolve("child.jar"), "child", "1.0.0",
                     "dependencies: {base: '>=1.0.0'}\n", Map.of());
 
-            state.manager.loadPlugins();
+            state.manager().loadPlugins();
 
-            assertThat(state.manager.isLoaded("child")).isTrue();
-            assertThat(state.manager.findPlugin("base").orElseThrow().pluginPath()).isEqualTo(base);
+            assertThat(state.manager().isLoaded("child")).isTrue();
+            assertThat(state.manager().findPlugin("base").orElseThrow().pluginPath()).isEqualTo(base);
         }
     }
 
@@ -114,26 +116,26 @@ class DefaultPluginManagerRuntimeRegistryTest {
         try (var state = session(root, strict)) {
             Path base = jar(root.resolve("old.jar"), "base", "1.0.0", "", Map.of());
             Metadata actual = metadata("base", "1.0.0").build();
-            state.manager.loadPlugin(new PluginData(base, null, null, actual));
-            jar(state.directory.resolve("base.jar"), "base", "2.0.0", "", Map.of());
-            jar(state.directory.resolve("child.jar"), "child", "1.0.0",
+            state.manager().loadPlugin(new PluginData(base, null, null, actual));
+            jar(state.directory().resolve("base.jar"), "base", "2.0.0", "", Map.of());
+            jar(state.directory().resolve("child.jar"), "child", "1.0.0",
                     "dependencies: {base: '>=2.0.0'}\n", Map.of());
-            jar(state.directory.resolve("independent.jar"), "independent", "1.0.0", "", Map.of());
+            jar(state.directory().resolve("independent.jar"), "independent", "1.0.0", "", Map.of());
 
             if (strict) {
-                assertThatThrownBy(state.manager::loadPlugins)
+                assertThatThrownBy(state.manager()::loadPlugins)
                         .hasMessageContaining("Failed to resolve plugin load order");
             } else {
-                state.manager.loadPlugins();
-                assertThat(state.manager.isLoaded("independent")).isTrue();
+                state.manager().loadPlugins();
+                assertThat(state.manager().isLoaded("independent")).isTrue();
             }
 
-            assertThat(state.manager.isLoaded("child")).isFalse();
-            assertThat(state.manager.isLoaded("base", "1.0.0")).isTrue();
-            assertThat(state.manager.findPlugin("base").orElseThrow().metadata()).isSameAs(actual);
-            assertThat(state.manager.findPlugin("base").orElseThrow().pluginPath()).isEqualTo(base);
-            assertThat(List.of(state.loader.getURLs()))
-                    .doesNotContain(state.directory.resolve("base.jar").toUri().toURL());
+            assertThat(state.manager().isLoaded("child")).isFalse();
+            assertThat(state.manager().isLoaded("base", "1.0.0")).isTrue();
+            assertThat(state.manager().findPlugin("base").orElseThrow().metadata()).isSameAs(actual);
+            assertThat(state.manager().findPlugin("base").orElseThrow().pluginPath()).isEqualTo(base);
+            assertThat(List.of(state.loader().getURLs()))
+                    .doesNotContain(state.directory().resolve("base.jar").toUri().toURL());
         }
     }
 
@@ -142,34 +144,35 @@ class DefaultPluginManagerRuntimeRegistryTest {
         try (var state = session(root, false)) {
             Path base = jar(root.resolve("base.jar"), "base", "1.0.0", "", Map.of());
             Metadata actual = metadata("base", "1.0.0").loadAfter("child").build();
-            state.manager.loadPlugin(new PluginData(base, null, null, actual));
-            jar(state.directory.resolve("child.jar"), "child", "1.0.0",
+            state.manager().loadPlugin(new PluginData(base, null, null, actual));
+            jar(state.directory().resolve("child.jar"), "child", "1.0.0",
                     "dependencies: {base: '*'}\nloadBefore: [base]\n", Map.of());
 
-            state.manager.loadPlugins();
+            state.manager().loadPlugins();
 
-            assertThat(state.manager.isLoaded("child")).isTrue();
-            assertThat(state.manager.findPlugin("base").orElseThrow().metadata()).isSameAs(actual);
-            assertThat(state.manager.findPlugin("child").orElseThrow().metadata().loadBefore()).containsExactly("base");
+            assertThat(state.manager().isLoaded("child")).isTrue();
+            assertThat(state.manager().findPlugin("base").orElseThrow().metadata()).isSameAs(actual);
+            assertThat(state.manager().findPlugin("child").orElseThrow().metadata().loadBefore())
+                    .containsExactly("base");
         }
     }
 
     @Test
     void shouldResolveGenuineCoreDependenciesWithOriginalDescriptors() throws Exception {
         try (var state = session(root, false)) {
-            jar(state.directory.resolve("child.jar"), "child", "1.0.0",
+            jar(state.directory().resolve("child.jar"), "child", "1.0.0",
                     "dependencies: {" + Constants.LOADER_ID + ": '*', " + TestGameProvider.ID + ": '*'}\n", Map.of());
-            PluginData loader = state.manager.findPlugin(Constants.LOADER_ID).orElseThrow();
-            PluginData game = state.manager.findPlugin(TestGameProvider.ID).orElseThrow();
+            PluginData loader = state.manager().findPlugin(Constants.LOADER_ID).orElseThrow();
+            PluginData game = state.manager().findPlugin(TestGameProvider.ID).orElseThrow();
 
-            state.manager.loadPlugins();
+            state.manager().loadPlugins();
 
-            assertThat(state.manager.isLoaded("child")).isTrue();
-            assertThat(state.manager.findPlugin(Constants.LOADER_ID).orElseThrow().metadata())
+            assertThat(state.manager().isLoaded("child")).isTrue();
+            assertThat(state.manager().findPlugin(Constants.LOADER_ID).orElseThrow().metadata())
                     .isSameAs(loader.metadata());
-            assertThat(state.manager.findPlugin(TestGameProvider.ID).orElseThrow().metadata())
+            assertThat(state.manager().findPlugin(TestGameProvider.ID).orElseThrow().metadata())
                     .isSameAs(game.metadata());
-            assertThat(state.manager.getUserPlugins()).extracting(PluginData::id).containsExactly("child");
+            assertThat(state.manager().getUserPlugins()).extracting(PluginData::id).containsExactly("child");
         }
     }
 

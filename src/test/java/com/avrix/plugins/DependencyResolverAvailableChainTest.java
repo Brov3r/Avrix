@@ -51,7 +51,7 @@ class DependencyResolverAvailableChainTest {
                         "plugin-0003",
                         "plugin-0004",
                         "plugin-0005"
-                );
+        );
     }
 
     private static List<Metadata> chain(String constraint) {

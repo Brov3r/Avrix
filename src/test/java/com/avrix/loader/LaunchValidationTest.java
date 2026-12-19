@@ -29,45 +29,66 @@ public class LaunchValidationTest {
     public void shouldValidateBeforeInitializingPlugins() throws Exception {
         AtomicBoolean touched = new AtomicBoolean();
         var provider = new TestGameProvider() {
-            /** {@inheritDoc} */
+            /**
+             * Rejects the launch to simulate a failed launch prerequisite check.
+             *
+             * @throws IllegalStateException always, with an invalid working directory message
+             */
             @Override
             public void validateLaunch() {
                 throw new IllegalStateException("Invalid working directory");
             }
         };
         PluginManager plugins = new PluginManager() {
-            /** {@inheritDoc} */
+            /**
+             * Records an unexpected plugin manager initialization attempt.
+             */
             @Override
             public void init() {
                 touched.set(true);
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Records an unexpected plugin loading attempt.
+             */
             @Override
             public void loadPlugins() {
                 touched.set(true);
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Records an unexpected direct plugin load attempt.
+             *
+             * @param container plugin container that must not be loaded
+             */
             @Override
             public void loadPlugin(PluginData container) {
                 touched.set(true);
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Returns an empty plugin map because no plugins should be loaded.
+             *
+             * @return an empty map of loaded plugins
+             */
             @Override
             public Map<String, PluginData> getPlugins() {
                 return Map.of();
             }
 
-            /** {@inheritDoc} */
+            /**
+             * Returns the candidate list unchanged because ordering must not be reached.
+             *
+             * @param candidates candidate plugin metadata
+             * @return the same candidate list
+             */
             @Override
             public List<Metadata> resolvePluginLoadOrder(List<Metadata> candidates) {
                 return candidates;
             }
         };
         try (var loader = new KnotClassLoader(new URL[0], getClass().getClassLoader());
-             var context = new LoaderContext(loader, provider, null, plugins)) {
+                var context = new LoaderContext(loader, provider, null, plugins)) {
             assertThatThrownBy(context::initialize).hasMessage("Invalid working directory");
             assertThat(touched).isFalse();
         }

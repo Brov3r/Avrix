@@ -25,38 +25,38 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class DefaultPluginManagerConflictContinuityTest {
     @TempDir
-    Path root;
+    private Path root;
 
     @Test
     void shouldReportNewConflictAgainstProviderLoadedOutsideScan() throws Exception {
         try (var state = session(root, false)) {
             Path original = jar(root.resolve("old.jar"), "base", "1.0.0", "",
                     Map.of("regression/Shared.class", marker("OLD")));
-            state.manager.loadPlugin(new PluginData(original, null, null, metadata("base", "1.0.0").build()));
-            jar(state.directory.resolve("child.jar"), "child", "1.0.0", "",
+            state.manager().loadPlugin(new PluginData(original, null, null, metadata("base", "1.0.0").build()));
+            jar(state.directory().resolve("child.jar"), "child", "1.0.0", "",
                     Map.of("regression/Shared.class", marker("NEW")));
 
-            state.manager.loadPlugins();
+            state.manager().loadPlugins();
 
-            List<ClasspathConflict> first = state.manager.getClasspathConflicts();
+            List<ClasspathConflict> first = state.manager().getClasspathConflicts();
             assertThat(first).singleElement().satisfies(conflict -> {
                 assertThat(conflict.winnerPluginId()).isEqualTo("base");
                 assertThat(conflict.pluginIds()).containsExactly("base", "child");
             });
-            assertThat(marker(state.loader)).isEqualTo("OLD");
+            assertThat(marker(state.loader())).isEqualTo("OLD");
 
-            state.manager.loadPlugins();
-            assertThat(state.manager.getClasspathConflicts()).isEmpty();
+            state.manager().loadPlugins();
+            assertThat(state.manager().getClasspathConflicts()).isEmpty();
             assertThat(first).hasSize(1);
 
-            jar(state.directory.resolve("third.jar"), "third", "1.0.0", "",
+            jar(state.directory().resolve("third.jar"), "third", "1.0.0", "",
                     Map.of("regression/Shared.class", marker("THIRD")));
-            state.manager.loadPlugins();
-            assertThat(state.manager.getClasspathConflicts()).singleElement().satisfies(conflict -> {
+            state.manager().loadPlugins();
+            assertThat(state.manager().getClasspathConflicts()).singleElement().satisfies(conflict -> {
                 assertThat(conflict.winnerPluginId()).isEqualTo("base");
                 assertThat(conflict.pluginIds()).containsExactly("base", "child", "third");
             });
-            assertThat(marker(state.loader)).isEqualTo("OLD");
+            assertThat(marker(state.loader())).isEqualTo("OLD");
         }
     }
 
@@ -94,21 +94,21 @@ class DefaultPluginManagerConflictContinuityTest {
             }
         };
         try (var state = new PluginManagerRegressionFixtures.Session(root, false, loader, name -> {});
-             var executor = executor(2)) {
+                var executor = executor(2)) {
             Path first = jar(root.resolve("a.jar"), "a", "1.0.0", "",
                     Map.of("regression/Shared.class", marker("A")));
             Path second = jar(root.resolve("b.jar"), "b", "1.0.0", "",
                     Map.of("regression/Shared.class", marker("B")));
             var a = executor.submit(() -> {
                 firstThread.set(Thread.currentThread());
-                state.manager.loadPlugin(new PluginData(first, null, null, metadata("a", "1.0.0").build()));
+                state.manager().loadPlugin(new PluginData(first, null, null, metadata("a", "1.0.0").build()));
             });
             try {
                 assertThat(firstAttached.await(10, TimeUnit.SECONDS)).isTrue();
                 var b = executor.submit(() -> {
                     secondThread.set(Thread.currentThread());
                     secondRequested.countDown();
-                    state.manager.loadPlugin(new PluginData(second, null, null, metadata("b", "1.0.0").build()));
+                    state.manager().loadPlugin(new PluginData(second, null, null, metadata("b", "1.0.0").build()));
                 });
                 try {
                     assertThat(secondRequested.await(10, TimeUnit.SECONDS)).isTrue();
@@ -123,7 +123,7 @@ class DefaultPluginManagerConflictContinuityTest {
             }
 
             assertThat(marker(loader)).isEqualTo("A");
-            assertThat(state.manager.getClasspathConflicts()).singleElement().satisfies(conflict -> {
+            assertThat(state.manager().getClasspathConflicts()).singleElement().satisfies(conflict -> {
                 assertThat(conflict.winnerPluginId()).isEqualTo("a");
                 assertThat(conflict.pluginIds()).containsExactly("a", "b");
             });

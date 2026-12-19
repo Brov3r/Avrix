@@ -10,7 +10,11 @@ import org.junit.jupiter.api.io.TempDir;
 import org.spongepowered.configurate.ConfigurationNode;
 import org.spongepowered.configurate.yaml.YamlConfigurationLoader;
 
-import java.io.*;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -909,7 +913,7 @@ class MetadataTest {
     class FileLoadingTests {
 
         @TempDir
-        Path tempDir;
+        private Path tempDir;
 
         @Test
         @DisplayName("Should load metadata descriptor directly from YAML file on disk")
@@ -1009,77 +1013,127 @@ class MetadataTest {
             this.contacts = contacts;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the stable provider identifier configured for this test stub.
+         *
+         * @return provider identifier
+         */
         @Override
         public String getId() {
             return id;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Performs no initialization because this stub only exposes metadata.
+         */
         @Override
         public void init() {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Performs no launch work because this stub only exposes metadata.
+         *
+         * @param args command-line arguments passed to the game
+         */
         @Override
         public void launch(String[] args) {
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns an empty launch argument array for the test stub.
+         *
+         * @return empty launch argument array
+         */
         @Override
         public String[] getLaunchArgs() {
             return new String[0];
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the display name configured for this test stub.
+         *
+         * @return provider display name
+         */
         @Override
         public String getName() {
             return name;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the normalized game version configured for this test stub.
+         *
+         * @return normalized version string
+         */
         @Override
         public String getNormalizedVersion() {
             return version;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the raw game version configured for this test stub.
+         *
+         * @return raw version string
+         */
         @Override
         public String getRawVersion() {
             return version;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the resolved current working directory as the launch directory.
+         *
+         * @return normalized absolute launch directory
+         */
         @Override
         public Path getLaunchDirectory() {
             return Paths.get(".").toAbsolutePath().normalize();
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the execution environment configured for this test stub.
+         *
+         * @return active environment
+         */
         @Override
         public Environment getEnvironment() {
             return env;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the main class entrypoint configured for this test stub.
+         *
+         * @return entrypoint class name
+         */
         @Override
         public String getEntrypoint() {
             return entrypoint;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the author names configured for this test stub.
+         *
+         * @return list of author names
+         */
         @Override
         public List<String> getAuthors() {
             return authors;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the license text configured for this test stub.
+         *
+         * @return license string
+         */
         @Override
         public String getLicense() {
             return license;
         }
 
-        /** {@inheritDoc} */
+        /**
+         * Returns the contact entries configured for this test stub.
+         *
+         * @return list of contact entries
+         */
         @Override
         public List<String> getContacts() {
             return contacts;

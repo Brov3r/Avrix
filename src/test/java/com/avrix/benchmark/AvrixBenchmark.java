@@ -344,7 +344,8 @@ public final class AvrixBenchmark {
         URL[] classpathUrls = classpathUrls();
         measure("class load + mixin transform", iterations, () -> {
             for (int i = 0; i < iterations; i++) {
-                try (KnotClassLoader classLoader = new KnotClassLoader(classpathUrls, ClassLoader.getSystemClassLoader())) {
+                try (KnotClassLoader classLoader = new KnotClassLoader(
+                        classpathUrls, ClassLoader.getSystemClassLoader())) {
                     MixinTransformer mixinTransformer = new MixinTransformer(classLoader);
                     mixinTransformer.addMixin(TargetGameServiceMixin.class.getName());
                     classLoader.setClassTransformer(mixinTransformer);

@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class JavaRuntimeDependencyTest {
     @TempDir
-    Path root;
+    private Path root;
 
     @BeforeEach
     void resetLifecycle() {
@@ -130,33 +130,33 @@ class JavaRuntimeDependencyTest {
     @ValueSource(booleans = {false, true})
     void shouldLoadCompatibleSchema2DirectlyOrInBatchAndKeepSchema1Compatible(boolean batch) throws Exception {
         try (var state = session(root, false)) {
-            Path modern = dependencyJar((batch ? state.directory : root).resolve("modern.jar"), "modern", 2,
+            Path modern = dependencyJar((batch ? state.directory() : root).resolve("modern.jar"), "modern", 2,
                     ">=" + runtimeVersion(), """
                             entrypoints:
                               main: [test.plugin.LifecyclePlugin]
                             """);
             if (batch) {
-                dependencyJar(state.directory.resolve("legacy.jar"), "legacy", 1, "*", """
+                dependencyJar(state.directory().resolve("legacy.jar"), "legacy", 1, "*", """
                         entrypoint: test.plugin.LifecyclePlugin
                         loadAfter: [modern]
                         """);
-                state.manager.loadPlugins();
+                state.manager().loadPlugins();
             } else {
                 Metadata descriptor = new PluginManifestParser().fromJarFile(modern, Constants.METADATA_NAME);
-                state.manager.loadPlugin(new PluginData(modern, null, null, descriptor));
+                state.manager().loadPlugin(new PluginData(modern, null, null, descriptor));
             }
 
-            assertThat(state.manager.findPlugin("modern").orElseThrow().metadata().schema()).isEqualTo(2);
-            assertThat(state.manager.findLoadResult("modern").orElseThrow().status())
+            assertThat(state.manager().findPlugin("modern").orElseThrow().metadata().schema()).isEqualTo(2);
+            assertThat(state.manager().findLoadResult("modern").orElseThrow().status())
                     .isEqualTo(PluginLoadStatus.LOADED);
-            assertThat(state.manager.getUserPlugins()).extracting(PluginData::id)
+            assertThat(state.manager().getUserPlugins()).extracting(PluginData::id)
                     .containsExactlyElementsOf(batch ? List.of("legacy", "modern") : List.of("modern"));
             if (batch) {
-                assertThat(state.manager.findPlugin("legacy").orElseThrow().metadata().schema()).isEqualTo(1);
-                assertThat(state.manager.getLoadResults()).extracting(PluginLoadResult::pluginId)
+                assertThat(state.manager().findPlugin("legacy").orElseThrow().metadata().schema()).isEqualTo(1);
+                assertThat(state.manager().getLoadResults()).extracting(PluginLoadResult::pluginId)
                         .containsExactly("modern", "legacy");
             }
-            assertThat(state.manager.findPlugin("java").orElseThrow().instances()).isEmpty();
+            assertThat(state.manager().findPlugin("java").orElseThrow().instances()).isEmpty();
             assertThat(PhaseTracker.events())
                     .containsExactlyElementsOf(batch ? List.of("init:lifecycle", "init:lifecycle")
                             : List.of("init:lifecycle"));
@@ -179,15 +179,15 @@ class JavaRuntimeDependencyTest {
                     """);
             Metadata descriptor = new PluginManifestParser().fromJarFile(jar, Constants.METADATA_NAME);
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(jar, null, null, descriptor)))
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(jar, null, null, descriptor)))
                     .hasRootCauseInstanceOf(IllegalStateException.class)
                     .rootCause().hasMessageContaining("Plugin [incompatible]").hasMessageContaining("[java]")
                     .hasMessageContaining(incompatibleConstraint()).hasMessageContaining(runtimeVersion());
 
-            assertThat(state.manager.isLoaded("incompatible")).isFalse();
-            assertThat(state.manager.findLoadResult("incompatible").orElseThrow().status())
+            assertThat(state.manager().isLoaded("incompatible")).isFalse();
+            assertThat(state.manager().findLoadResult("incompatible").orElseThrow().status())
                     .isEqualTo(PluginLoadStatus.FAILED);
-            assertThat(state.loader.getURLs()).isEmpty();
+            assertThat(state.loader().getURLs()).isEmpty();
             assertThat(registered).isEmpty();
             assertThat(PhaseTracker.events()).isEmpty();
         }
@@ -199,32 +199,32 @@ class JavaRuntimeDependencyTest {
         List<String> registered = new ArrayList<>();
         try (var state = new PluginManagerRegressionFixtures.Session(root, strict,
                 new KnotClassLoader(new URL[0], getClass().getClassLoader()), registered::add)) {
-            Path incompatible = dependencyJar(state.directory.resolve("incompatible.jar"), "incompatible", 2,
+            Path incompatible = dependencyJar(state.directory().resolve("incompatible.jar"), "incompatible", 2,
                     incompatibleConstraint(), """
                             entrypoints:
                               main: [test.plugin.LifecyclePlugin]
                             mixins:
                               common: [example.NeverRegisteredMixin]
                             """);
-            PluginManagerRegressionFixtures.jar(state.directory.resolve("independent.jar"), "independent", "1.0.0",
+            PluginManagerRegressionFixtures.jar(state.directory().resolve("independent.jar"), "independent", "1.0.0",
                     "", Map.of());
 
             if (strict) {
-                assertThatThrownBy(state.manager::loadPlugins)
+                assertThatThrownBy(state.manager()::loadPlugins)
                         .hasMessageContaining("Failed to resolve plugin load order")
                         .rootCause().hasMessageContaining("Plugin [incompatible]").hasMessageContaining("[java]")
                         .hasMessageContaining(incompatibleConstraint()).hasMessageContaining(runtimeVersion());
-                assertThat(state.loader.getURLs()).isEmpty();
+                assertThat(state.loader().getURLs()).isEmpty();
             } else {
-                state.manager.loadPlugins();
-                assertThat(state.manager.isLoaded("independent")).isTrue();
+                state.manager().loadPlugins();
+                assertThat(state.manager().isLoaded("independent")).isTrue();
             }
 
-            PluginLoadResult failure = state.manager.findLoadResult("incompatible").orElseThrow();
+            PluginLoadResult failure = state.manager().findLoadResult("incompatible").orElseThrow();
             assertThat(failure.status()).isEqualTo(PluginLoadStatus.FAILED);
             assertThat(failure.message()).contains("incompatible", "java", incompatibleConstraint(), runtimeVersion());
-            assertThat(state.manager.isLoaded("incompatible")).isFalse();
-            assertThat(state.loader.getURLs()).doesNotContain(incompatible.toUri().toURL());
+            assertThat(state.manager().isLoaded("incompatible")).isFalse();
+            assertThat(state.loader().getURLs()).doesNotContain(incompatible.toUri().toURL());
             assertThat(registered).isEmpty();
             assertThat(PhaseTracker.events()).isEmpty();
         }
@@ -233,16 +233,16 @@ class JavaRuntimeDependencyTest {
     @Test
     void shouldRejectDirectJavaImpersonationAndRetainTheRealRuntime() throws Exception {
         try (var state = session(root, false)) {
-            PluginData original = state.manager.findPlugin("java").orElseThrow();
+            PluginData original = state.manager().findPlugin("java").orElseThrow();
             Path fake = dependencyJar(root.resolve("fake.jar"), "java", 2, null, "");
             Metadata descriptor = new PluginManifestParser().fromJarFile(fake, Constants.METADATA_NAME);
 
-            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(fake, null, null, descriptor)))
+            assertThatThrownBy(() -> state.manager().loadPlugin(new PluginData(fake, null, null, descriptor)))
                     .hasRootCauseMessage("Plugin ID [java] is reserved for a core component");
 
-            assertThat(state.manager.findPlugin("java").orElseThrow()).isSameAs(original);
-            assertThat(state.manager.getUserPlugins()).isEmpty();
-            assertThat(state.loader.getURLs()).isEmpty();
+            assertThat(state.manager().findPlugin("java").orElseThrow()).isSameAs(original);
+            assertThat(state.manager().getUserPlugins()).isEmpty();
+            assertThat(state.loader().getURLs()).isEmpty();
         }
     }
 
@@ -250,29 +250,29 @@ class JavaRuntimeDependencyTest {
     @ValueSource(booleans = {false, true})
     void shouldProtectGenuineJavaDescriptorFromBatchImpersonation(boolean strict) throws Exception {
         try (var state = session(root, strict)) {
-            Metadata original = state.manager.findPlugin("java").orElseThrow().metadata();
-            Path fake = dependencyJar(state.directory.resolve("fake.jar"), "java", 2, null,
+            Metadata original = state.manager().findPlugin("java").orElseThrow().metadata();
+            Path fake = dependencyJar(state.directory().resolve("fake.jar"), "java", 2, null,
                     "entrypoints: {main: [test.plugin.LifecyclePlugin]}\n");
-            dependencyJar(state.directory.resolve("consumer.jar"), "consumer", 2, runtimeVersion(), "");
+            dependencyJar(state.directory().resolve("consumer.jar"), "consumer", 2, runtimeVersion(), "");
 
             if (strict) {
-                assertThatThrownBy(state.manager::loadPlugins)
+                assertThatThrownBy(state.manager()::loadPlugins)
                         .hasMessageContaining("Failed to resolve plugin load order")
                         .rootCause().hasMessageContaining("Duplicate plugin identifier [java]");
-                assertThat(state.manager.getUserPlugins()).isEmpty();
+                assertThat(state.manager().getUserPlugins()).isEmpty();
             } else {
-                state.manager.loadPlugins();
-                assertThat(state.manager.isLoaded("consumer")).isTrue();
-                assertThat(state.manager.findLoadResult("java").orElseThrow().message())
+                state.manager().loadPlugins();
+                assertThat(state.manager().isLoaded("consumer")).isTrue();
+                assertThat(state.manager().findLoadResult("java").orElseThrow().message())
                         .contains("Duplicate plugin identifier [java]");
-                assertThat(state.manager.findLoadResult("java").orElseThrow().status())
+                assertThat(state.manager().findLoadResult("java").orElseThrow().status())
                         .isEqualTo(PluginLoadStatus.FAILED);
             }
 
-            assertThat(state.manager.findPlugin("java").orElseThrow().metadata()).isSameAs(original);
-            assertThat(state.manager.isLoaded("java", runtimeVersion())).isTrue();
-            assertThat(state.manager.getUserPlugins()).extracting(PluginData::id).doesNotContain("java");
-            assertThat(state.loader.getURLs()).doesNotContain(fake.toUri().toURL());
+            assertThat(state.manager().findPlugin("java").orElseThrow().metadata()).isSameAs(original);
+            assertThat(state.manager().isLoaded("java", runtimeVersion())).isTrue();
+            assertThat(state.manager().getUserPlugins()).extracting(PluginData::id).doesNotContain("java");
+            assertThat(state.loader().getURLs()).doesNotContain(fake.toUri().toURL());
             assertThat(PhaseTracker.events()).isEmpty();
         }
     }
