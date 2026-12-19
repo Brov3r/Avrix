@@ -30,8 +30,9 @@ class ZomboidModPluginSourceWorkshopDuplicateTest {
     private Path tempDir;
 
     @BeforeEach
-    void setUp(@TempDir Path directory) {
-        tempDir = directory;
+    void setUp(@TempDir Path directory) throws IOException {
+        // Windows may supply an 8.3 alias for the temporary root, while discovery returns real paths.
+        tempDir = directory.toRealPath();
     }
 
     /**
