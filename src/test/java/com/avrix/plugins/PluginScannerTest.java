@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -218,5 +220,51 @@ class PluginScannerTest {
         assertThat(duplicate.trusted()).isTrue();
         assertThat(duplicate.sourceId()).isNull();
         assertThat(duplicate.sourceType()).isEqualTo(PluginArchive.SOURCE_PLUGINS_DIRECTORY);
+    }
+
+    @Test
+    @DisplayName("Should sort equal archive names by canonical path regardless of source order")
+    void shouldSortEqualArchiveNamesByCanonicalPath() throws Exception {
+        Path pluginsDir = tempDir.resolve("plugins");
+        Files.createDirectories(pluginsDir);
+        Path firstJar = tempDir.resolve("first").resolve("shared.jar");
+        Path secondJar = tempDir.resolve("second").resolve("shared.jar");
+        Files.createDirectories(firstJar.getParent());
+        Files.createDirectories(secondJar.getParent());
+        Files.createFile(firstJar);
+        Files.createFile(secondJar);
+
+        PluginSource firstSource = () -> List.of(new PluginArchive(
+                firstJar.toFile(), "first-id", "First", "custom", Map.of(), false));
+        PluginSource secondSource = () -> List.of(new PluginArchive(
+                secondJar.toFile(), "second-id", "Second", "custom", Map.of(), false));
+        LoaderConfig config = LoaderConfig.defaults().withPluginsDirectory(pluginsDir);
+
+        List<String> forward = new PluginScanner(config, List.of(firstSource, secondSource))
+                .scanArchives()
+                .stream()
+                .map(archive -> canonicalPath(archive.file()))
+                .toList();
+        List<String> reversed = new PluginScanner(config, List.of(secondSource, firstSource))
+                .scanArchives()
+                .stream()
+                .map(archive -> canonicalPath(archive.file()))
+                .toList();
+
+        List<String> expected = List.of(
+                canonicalPath(firstJar.toFile()),
+                canonicalPath(secondJar.toFile())
+        ).stream().sorted().toList();
+
+        assertThat(forward).hasSize(2).containsExactlyElementsOf(expected);
+        assertThat(reversed).containsExactlyElementsOf(forward);
+    }
+
+    private static String canonicalPath(File file) {
+        try {
+            return file.getCanonicalPath();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 }

@@ -332,11 +332,6 @@ public final class ZomboidPluginApprovalGate implements PluginApprovalGate {
             if (!response.persist()) {
                 continue;
             }
-            if (!store.isAvailable()) {
-                LOGGER.warn("Approval store is unavailable; decision for {} is session-only", decision.sha256());
-                continue;
-            }
-
             ZomboidApprovalEntry entry = batchByHash.get(decision.sha256());
             StoredDecision stored = new StoredDecision(
                     decision.sha256(),

@@ -64,12 +64,7 @@ final class ApprovalRowHeader extends JComponent {
                 if (!SwingUtilities.isLeftMouseButton(event)) {
                     return;
                 }
-                int row = rowAt(event.getY());
-                if (row >= 0 && !model.isDetailRow(row)) {
-                    model.toggleAllowed(model.entryIndex(row));
-                    selectionChanged.run();
-                    repaint();
-                }
+                toggleAllowed(rowAt(event.getY()));
             }
 
             /**
@@ -104,6 +99,19 @@ final class ApprovalRowHeader extends JComponent {
                 ));
             }
         });
+    }
+
+    /**
+     * Toggles the allow state for the given display row, ignoring detail rows.
+     *
+     * @param row display row index
+     */
+    void toggleAllowed(int row) {
+        if (row >= 0 && row < table.getRowCount() && !model.isDetailRow(row)) {
+            model.toggleAllowed(model.entryIndex(row));
+            selectionChanged.run();
+            repaint();
+        }
     }
 
     /**

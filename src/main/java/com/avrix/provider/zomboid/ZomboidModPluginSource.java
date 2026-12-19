@@ -199,9 +199,9 @@ public final class ZomboidModPluginSource implements PluginSource {
     @Override
     public List<PluginArchive> scanArchives() {
         Set<String> errors = new LinkedHashSet<>();
-        Set<String> activeMods = readActiveMods(errors);
+        ActiveMods activeMods = readActiveMods(errors);
         checkDiscoveryErrors(errors);
-        if (activeMods.isEmpty()) {
+        if (activeMods.modIds().isEmpty()) {
             LOGGER.debug("No active Project Zomboid mods found. Skipping mod.info plugin discovery.");
             return List.of();
         }
@@ -213,16 +213,24 @@ public final class ZomboidModPluginSource implements PluginSource {
         Map<Path, PluginArchive> archives = new LinkedHashMap<>();
         int totalModDirectories = countModDirectories(steps);
         int parallelThreads = Math.min(MAX_SCAN_THREADS, Runtime.getRuntime().availableProcessors());
-        Iterator<ModProbe> preparedProbes = totalModDirectories >= PARALLEL_SCAN_THRESHOLD && parallelThreads > 1
-                ? probeModsInParallel(steps, activeMods, parallelThreads)
-                : null;
+        List<ModProbe> probes;
+        if (totalModDirectories >= PARALLEL_SCAN_THRESHOLD && parallelThreads > 1) {
+            probes = probeModsInParallel(steps, activeMods.modIds(), parallelThreads);
+        } else {
+            probes = new ArrayList<>(totalModDirectories);
+            for (ScanStep step : steps) {
+                for (Path modDirectory : step.modDirectories()) {
+                    probes.add(probeMod(modDirectory, activeMods.modIds()));
+                }
+            }
+        }
 
+        filterDuplicateCopies(probes, activeMods.workshopItems(), errors);
+
+        Iterator<ModProbe> preparedProbes = probes.iterator();
         for (ScanStep step : steps) {
-            for (Path modDirectory : step.modDirectories()) {
-                ModProbe probe = preparedProbes == null
-                        ? probeMod(modDirectory, activeMods)
-                        : preparedProbes.next();
-                activateMod(probe, archives, errors);
+            for (int index = 0; index < step.modDirectories().size(); index++) {
+                activateMod(preparedProbes.next(), archives, errors);
             }
             applyFailure(step.failure(), errors);
         }
@@ -230,7 +238,11 @@ public final class ZomboidModPluginSource implements PluginSource {
         checkDiscoveryErrors(errors);
 
         if (!archives.isEmpty()) {
-            LOGGER.debug("Discovered {} plugin archive(s) from {} active mod(s).", archives.size(), activeMods.size());
+            LOGGER.debug(
+                    "Discovered {} plugin archive(s) from {} active mod(s).",
+                    archives.size(),
+                    activeMods.modIds().size()
+            );
         }
         return List.copyOf(archives.values());
     }
@@ -249,7 +261,7 @@ public final class ZomboidModPluginSource implements PluginSource {
         }
     }
 
-    private Set<String> readActiveMods(Set<String> errors) {
+    private ActiveMods readActiveMods(Set<String> errors) {
         if (environment == Environment.SERVER) {
             Path serverConfig = cacheRoot
                     .resolve(SERVER_FOLDER)
@@ -260,7 +272,8 @@ public final class ZomboidModPluginSource implements PluginSource {
         Path clientConfig = cacheRoot
                 .resolve(MODS_FOLDER)
                 .resolve(ZomboidConstants.ACTIVE_MODS_FILE_NAME);
-        return ModConfigurationReader.readClientActiveMods(clientConfig, errors);
+        Set<String> activeMods = ModConfigurationReader.readClientActiveMods(clientConfig, errors);
+        return new ActiveMods(activeMods, Set.of());
     }
 
     private void collectSteamWorkshop(List<ScanStep> steps) {
@@ -345,7 +358,7 @@ public final class ZomboidModPluginSource implements PluginSource {
         }
     }
 
-    private Iterator<ModProbe> probeModsInParallel(
+    private List<ModProbe> probeModsInParallel(
             List<ScanStep> steps,
             Set<String> activeMods,
             int threads
@@ -384,7 +397,84 @@ public final class ZomboidModPluginSource implements PluginSource {
         } finally {
             executor.shutdownNow();
         }
-        return probes.iterator();
+        return probes;
+    }
+
+    private void filterDuplicateCopies(
+            List<ModProbe> probes,
+            Set<String> workshopItems,
+            Set<String> errors
+    ) {
+        Map<String, List<Integer>> groups = new LinkedHashMap<>();
+        for (int index = 0; index < probes.size(); index++) {
+            ModProbe probe = probes.get(index);
+            if (probe != null && (probe.selectedInfo() != null || probe.commonInfo() != null)) {
+                groups.computeIfAbsent(probe.modId().toLowerCase(Locale.ROOT), key -> new ArrayList<>())
+                        .add(index);
+            }
+        }
+
+        for (List<Integer> group : groups.values()) {
+            if (group.size() <= 1) {
+                continue;
+            }
+            String modId = probes.get(group.get(0)).modId();
+            List<Integer> workshopIndices = new ArrayList<>();
+            Set<String> workshopItemIds = new LinkedHashSet<>();
+            for (int index : group) {
+                String itemId = workshopItemId(probes.get(index).modDirectory());
+                if (itemId != null) {
+                    workshopIndices.add(index);
+                    workshopItemIds.add(itemId);
+                }
+            }
+
+            if (environment == Environment.SERVER
+                    && workshopIndices.size() > 1
+                    && workshopItemIds.stream().anyMatch(workshopItems::contains)) {
+                Set<String> selected = new LinkedHashSet<>(workshopItemIds);
+                selected.retainAll(workshopItems);
+                Set<String> ignored = new LinkedHashSet<>(workshopItemIds);
+                ignored.removeAll(selected);
+                for (int index : workshopIndices) {
+                    String itemId = workshopItemId(probes.get(index).modDirectory());
+                    if (!workshopItems.contains(itemId)) {
+                        probes.set(index, null);
+                    }
+                }
+                if (!ignored.isEmpty()) {
+                    LOGGER.warn(
+                            "Mod [{}] has multiple Workshop copies {}; server profile selects WorkshopItems {} "
+                                    + "and ignores {}",
+                            modId,
+                            workshopItemIds,
+                            selected,
+                            ignored
+                    );
+                }
+            }
+
+            List<String> remaining = new ArrayList<>();
+            for (int index : group) {
+                ModProbe probe = probes.get(index);
+                if (probe != null) {
+                    remaining.add(describeModProbe(probe));
+                }
+            }
+            if (remaining.size() > 1) {
+                String message = "Duplicate active copies of mod [" + modId + "]: " + String.join(", ", remaining);
+                LOGGER.warn(message);
+                if (strict) {
+                    errors.add(message);
+                }
+            }
+        }
+    }
+
+    private static String describeModProbe(ModProbe probe) {
+        String itemId = workshopItemId(probe.modDirectory());
+        return (itemId == null ? "local mod" : "Workshop item [" + itemId + "]")
+                + " at [" + probe.modDirectory() + "]";
     }
 
     private static void applyFailure(ScanFailure failure, Set<String> errors) {
@@ -835,13 +925,16 @@ public final class ZomboidModPluginSource implements PluginSource {
             return activeMods;
         }
 
-        private static Set<String> readServerActiveMods(Path file, Set<String> errors) {
+        private static ActiveMods readServerActiveMods(Path file, Set<String> errors) {
             if (Files.notExists(file)) {
                 LOGGER.debug("Dedicated-server configuration not found: [{}]", file);
-                return Set.of();
+                return new ActiveMods(Set.of(), Set.of());
             }
 
             Set<String> activeMods = new HashSet<>();
+            Set<String> workshopItems = new HashSet<>();
+            boolean modsRead = false;
+            boolean workshopItemsRead = false;
 
             try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
                 String line;
@@ -864,25 +957,34 @@ public final class ZomboidModPluginSource implements PluginSource {
                     }
 
                     String key = trimmed.substring(0, separator).trim();
-                    if (!key.equalsIgnoreCase("Mods")) {
-                        continue;
-                    }
-
-                    for (String entry : trimmed.substring(separator + 1).split(JAR_SEPARATOR_PATTERN)) {
-                        String modId = entry.trim();
-                        if (!modId.isEmpty()) {
-                            activeMods.add(modId.toLowerCase(Locale.ROOT));
+                    if (key.equalsIgnoreCase("Mods") && !modsRead) {
+                        for (String entry : trimmed.substring(separator + 1).split(JAR_SEPARATOR_PATTERN)) {
+                            String modId = entry.trim();
+                            if (!modId.isEmpty()) {
+                                activeMods.add(modId.toLowerCase(Locale.ROOT));
+                            }
                         }
+                        modsRead = true;
+                    } else if (key.equalsIgnoreCase("WorkshopItems") && !workshopItemsRead) {
+                        for (String entry : trimmed.substring(separator + 1).split(JAR_SEPARATOR_PATTERN)) {
+                            String itemId = entry.trim();
+                            if (!itemId.isEmpty()) {
+                                workshopItems.add(itemId);
+                            }
+                        }
+                        workshopItemsRead = true;
                     }
-                    break;
+                    if (modsRead && workshopItemsRead) {
+                        break;
+                    }
                 }
             } catch (IOException e) {
                 errors.add("Failed to read dedicated-server configuration [" + file + "]: " + e.getMessage());
                 LOGGER.warn("Failed to read dedicated-server configuration [{}]", file, e);
-                return Set.of();
+                return new ActiveMods(Set.of(), Set.of());
             }
 
-            return activeMods;
+            return new ActiveMods(activeMods, workshopItems);
         }
 
         private static ModInfo parseModInfo(Path modInfo, Path baseDirectory, Set<String> errors) {
@@ -976,6 +1078,9 @@ public final class ZomboidModPluginSource implements PluginSource {
         private static boolean startsWithIgnoreCase(String value, String prefix) {
             return value.regionMatches(true, 0, prefix, 0, prefix.length());
         }
+    }
+
+    private record ActiveMods(Set<String> modIds, Set<String> workshopItems) {
     }
 
     private record ScanStep(List<Path> modDirectories, ScanFailure failure) {

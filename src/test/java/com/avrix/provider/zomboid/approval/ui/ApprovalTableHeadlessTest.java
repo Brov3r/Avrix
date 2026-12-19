@@ -9,8 +9,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
+import javax.swing.Action;
+import javax.swing.JComponent;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.util.List;
@@ -76,6 +81,75 @@ public class ApprovalTableHeadlessTest {
                 table.cancelInspections();
             }
         });
+    }
+
+    /**
+     * Verifies that Space toggles the selected entry and Enter expands or collapses only entry rows on the EDT.
+     *
+     * @throws Exception if the EDT cannot execute the test
+     */
+    @Test
+    public void shouldHandleKeyboardShortcutsOnEdt() throws Exception {
+        onEdt(() -> {
+            var messages = new ApprovalMessages();
+            var model = new ApprovalTableModel(List.of(entry("a"), entry("b")), messages,
+                    (path, mixins) -> new MixinTargetInspector.Result(mixins, List.of(), List.of()));
+            var table = new ApprovalTable(model, messages);
+            try {
+                var header = new ApprovalRowHeader(table, model);
+                var selectAll = new ApprovalTriStateCheckBox(model);
+                header.setSelectionChanged(selectAll::updateState);
+                table.setRowHeader(header);
+                table.setRowHeight(ApprovalTableModel.BASE_ROW_HEIGHT);
+                table.setRowSelectionInterval(0, 0);
+
+                invokeKey(table, KeyEvent.VK_ENTER);
+                assertThat(model.getRowCount()).isEqualTo(3);
+                assertThat(model.isDetailRow(1)).isTrue();
+                assertThat(model.entryIndex(2)).isEqualTo(1);
+                assertThat(table.getSelectedRow()).isZero();
+
+                invokeKey(table, KeyEvent.VK_SPACE);
+                assertThat(model.isAllowed(0)).isTrue();
+                assertThat(model.isAllowed(1)).isFalse();
+                assertThat(selectAll.isSelected()).isFalse();
+                assertThat(table.getSelectedRow()).isZero();
+
+                invokeKey(table, KeyEvent.VK_ENTER);
+                assertThat(model.getRowCount()).isEqualTo(2);
+                assertThat(model.isExpanded(0)).isFalse();
+                assertThat(table.getSelectedRow()).isZero();
+                assertThat(model.decisions()).extracting(decision -> decision.allow())
+                        .containsExactly(true, false);
+
+                invokeKey(table, KeyEvent.VK_ENTER);
+                table.setRowSelectionInterval(1, 1);
+                invokeKey(table, KeyEvent.VK_SPACE);
+                invokeKey(table, KeyEvent.VK_ENTER);
+                assertThat(model.isAllowed(0)).isTrue();
+                assertThat(model.isAllowed(1)).isFalse();
+                assertThat(model.getRowCount()).isEqualTo(3);
+                assertThat(model.isExpanded(0)).isTrue();
+
+                table.setRowSelectionInterval(0, 0);
+                invokeKey(table, KeyEvent.VK_ENTER);
+                assertThat(model.getRowCount()).isEqualTo(2);
+                assertThat(model.isExpanded(0)).isFalse();
+                assertThat(model.decisions()).extracting(decision -> decision.allow())
+                        .containsExactly(true, false);
+            } finally {
+                table.cancelInspections();
+            }
+        });
+    }
+
+    private static void invokeKey(ApprovalTable table, int keyCode) {
+        Object actionKey = table.getInputMap(JComponent.WHEN_FOCUSED)
+                .get(KeyStroke.getKeyStroke(keyCode, 0));
+        assertThat(actionKey).as("InputMap binding for key %s", keyCode).isNotNull();
+        Action action = table.getActionMap().get(actionKey);
+        assertThat(action).as("ActionMap action for key %s", keyCode).isNotNull();
+        action.actionPerformed(new ActionEvent(table, ActionEvent.ACTION_PERFORMED, ""));
     }
 
     /**

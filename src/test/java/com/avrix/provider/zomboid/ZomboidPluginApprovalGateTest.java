@@ -658,6 +658,25 @@ class ZomboidPluginApprovalGateTest {
     }
 
     @Test
+    void shouldPersistAllRequestedDecisionsAfterDirectoryRecovery() throws IOException {
+        Files.writeString(configRoot, "blocked");
+        Path second = Files.writeString(tempDir.resolve("second.jar"), "second");
+        var gate = service(Environment.CLIENT, "prompt", allowFrontend(true, new AtomicReference<>()));
+        assertThat(gate.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.PENDING);
+        gate.flushPending();
+        assertThat(gate.evaluate(archive(second, "other"), metadata("second")))
+                .isEqualTo(PluginApprovalGate.Status.PENDING);
+        gate.flushPending();
+        Files.move(configRoot, tempDir.resolve("backup"));
+        gate.flushPending();
+
+        var reloaded = service(Environment.CLIENT, "deny-new", null);
+        assertThat(reloaded.evaluate(archive(), metadata())).isEqualTo(PluginApprovalGate.Status.APPROVED);
+        assertThat(reloaded.evaluate(archive(second, "other"), metadata("second")))
+                .isEqualTo(PluginApprovalGate.Status.APPROVED);
+    }
+
+    @Test
     @DisplayName("Should retry an unsaved decision after a temporary store failure even with nothing pending")
     void shouldRetryUnsavedDecisionWhenPendingIsEmpty() throws IOException {
         Path otherJar = tempDir.resolve("other.jar");

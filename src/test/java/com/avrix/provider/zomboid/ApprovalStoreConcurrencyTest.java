@@ -168,6 +168,65 @@ public class ApprovalStoreConcurrencyTest {
         }
     }
 
+    /**
+     * Verifies that a contended file lock times out while keeping the decision queued for a later flush.
+     *
+     * @throws Exception if the holder process or fixture IO fails
+     */
+    @Test
+    @Timeout(30)
+    public void shouldKeepUnsavedDecisionAfterWriteLockTimeout() throws Exception {
+        Path release = directory.resolve("release-lock");
+        String executable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
+        Process holder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", executable).toString(),
+                "-Davrix.log.dir=" + directory.resolve("logs-holder"), "-cp", childClasspath(),
+                LockHolder.class.getName(), directory.toString())
+                .redirectErrorStream(true).redirectOutput(directory.resolve("child-1.txt").toFile())
+                .start();
+        try {
+            awaitChildrenReady(directory, List.of(holder), 20);
+            var gate = gate(directory, true);
+            queue(gate, directory, 1);
+            long started = System.nanoTime();
+            gate.flushPending();
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+
+            assertThat(elapsedMillis).isBetween(4_000L, 15_000L);
+            assertThat(directory.resolve("plugin-approvals.txt")).doesNotExist();
+            var archive = new PluginArchive(directory.resolve("plugin-1.jar").toFile(),
+                    "mod-1", "Mod", "mod", Map.of(), false);
+            assertThat(gate.evaluate(archive,
+                    new Metadata.Builder().id("plugin-1").name("Plugin").version("1.0.0").build(), hash(1)))
+                    .isEqualTo(PluginApprovalGate.Status.APPROVED);
+
+            Files.createFile(release);
+            assertThat(holder.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(holder.exitValue()).withFailMessage(Files.readString(directory.resolve("child-1.txt")))
+                    .isZero();
+
+            gate.flushPending();
+            assertSaved(directory, 1);
+        } finally {
+            boolean interrupted = Thread.interrupted();
+            try {
+                if (Files.notExists(release)) {
+                    Files.createFile(release);
+                }
+                if (holder.isAlive()) {
+                    holder.destroyForcibly();
+                }
+                assertThat(holder.waitFor(5, TimeUnit.SECONDS)).as("lock holder stopped").isTrue();
+            } finally {
+                holder.getOutputStream().close();
+                holder.getInputStream().close();
+                holder.getErrorStream().close();
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
     private static ZomboidPluginApprovalGate gate(Path root, boolean allow) {
         return new ZomboidPluginApprovalGate(root, Environment.CLIENT, "prompt", entries ->
                 new ZomboidApprovalResponse(true, entries.stream()
@@ -303,6 +362,40 @@ public class ApprovalStoreConcurrencyTest {
             Files.createFile(root.resolve("attempt-" + index));
             gate.flushPending();
             Files.createFile(root.resolve("saved-" + index));
+        }
+    }
+
+    /**
+     * Independent process that holds the operating-system store lock until released.
+     */
+    public static final class LockHolder {
+
+        private LockHolder() {
+        }
+
+        /**
+         * Acquires the shared OS store lock, signals readiness, and holds it until the parent releases it.
+         *
+         * @param args store directory
+         * @throws Exception if locking or coordination fails
+         */
+        public static void main(String[] args) throws Exception {
+            Path root = Path.of(args[0]);
+            try (FileChannel channel = FileChannel.open(root.resolve("plugin-approvals.lock"),
+                    StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                 FileLock lock = channel.lock()) {
+                if (!lock.isValid()) {
+                    throw new IllegalStateException("Failed to acquire the shared OS store lock");
+                }
+                Files.createFile(root.resolve("ready-1"));
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+                while (!Files.exists(root.resolve("release-lock"))) {
+                    if (System.nanoTime() >= deadline) {
+                        throw new IllegalStateException("Parent did not release the lock holder");
+                    }
+                    Thread.sleep(10);
+                }
+            }
         }
     }
 }

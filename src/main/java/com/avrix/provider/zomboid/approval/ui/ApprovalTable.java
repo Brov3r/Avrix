@@ -7,8 +7,10 @@ import com.avrix.provider.zomboid.approval.MixinTargetInspector;
 import com.avrix.utils.DisplayText;
 import com.avrix.utils.FatalErrors;
 
+import javax.swing.AbstractAction;
 import javax.swing.JTable;
 import javax.swing.JViewport;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.event.ChangeEvent;
@@ -18,8 +20,10 @@ import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionAdapter;
@@ -90,25 +94,11 @@ final class ApprovalTable extends JTable {
                 if (SwingUtilities.isLeftMouseButton(event) && event.getClickCount() == 1
                         && model != null && row >= 0 && column == ApprovalTableModel.MOD
                         && !model.isDetailRow(row)) {
-                    JViewport viewport = getParent() instanceof JViewport candidate
-                            ? candidate
-                            : null;
-                    Point viewPosition = viewPositionBeforeSelection != null
-                            ? viewPositionBeforeSelection
-                            : (viewport == null ? null : viewport.getViewPosition());
-                    model.toggleExpanded(row);
-                    detailHeights.clear();
-                    updateRowHeights();
-                    revalidate();
-                    repaint();
-                    if (viewport != null && viewPosition != null) {
-                        SwingUtilities.invokeLater(() -> SwingUtilities.invokeLater(
-                                () -> viewport.setViewPosition(viewPosition)
-                        ));
-                    }
+                    toggleExpandedRow(row, true);
                 }
             }
         });
+        installKeyboardActions();
         addMouseMotionListener(new MouseMotionAdapter() {
             /**
              * Updates the cursor when the pointer moves over an expandable row.
@@ -276,6 +266,88 @@ final class ApprovalTable extends JTable {
 
     private ApprovalTableModel approvalModel() {
         return getModel() instanceof ApprovalTableModel model ? model : null;
+    }
+
+    private void installKeyboardActions() {
+        KeyStroke space = KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0);
+        KeyStroke enter = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0);
+        for (int condition : new int[]{WHEN_FOCUSED, WHEN_ANCESTOR_OF_FOCUSED_COMPONENT}) {
+            getInputMap(condition).put(space, "approval.toggleAllowed");
+            getInputMap(condition).put(enter, "approval.toggleExpanded");
+        }
+        getActionMap().put("approval.toggleAllowed", new AbstractAction() {
+            /**
+             * Toggles the allow state of the selected entry row.
+             *
+             * @param event action event
+             */
+            @Override
+            public void actionPerformed(ActionEvent event) {
+                toggleAllowedSelectedRow();
+            }
+        });
+        getActionMap().put("approval.toggleExpanded", new AbstractAction() {
+            /**
+             * Toggles the expanded state of the selected entry row.
+             *
+             * @param event action event
+             */
+            @Override
+            public void actionPerformed(ActionEvent event) {
+                int row = getSelectedRow();
+                if (row >= 0) {
+                    toggleExpandedRow(row, false);
+                }
+            }
+        });
+    }
+
+    private void toggleAllowedSelectedRow() {
+        int row = getSelectedRow();
+        if (row < 0) {
+            return;
+        }
+        if (rowHeader != null) {
+            rowHeader.toggleAllowed(row);
+            return;
+        }
+        ApprovalTableModel model = approvalModel();
+        if (model != null && row < getRowCount() && !model.isDetailRow(row)) {
+            model.toggleAllowed(model.entryIndex(row));
+            repaint();
+        }
+    }
+
+    private void toggleExpandedRow(int row, boolean restoreViewport) {
+        ApprovalTableModel model = approvalModel();
+        if (model == null || row < 0 || row >= getRowCount() || model.isDetailRow(row)) {
+            return;
+        }
+        JViewport viewport = null;
+        Point viewPosition = null;
+        if (restoreViewport) {
+            viewport = getParent() instanceof JViewport candidate
+                    ? candidate
+                    : null;
+            viewPosition = viewPositionBeforeSelection != null
+                    ? viewPositionBeforeSelection
+                    : (viewport == null ? null : viewport.getViewPosition());
+        }
+        model.toggleExpanded(row);
+        if (getSelectedRow() != row) {
+            setRowSelectionInterval(row, row);
+        }
+        detailHeights.clear();
+        updateRowHeights();
+        revalidate();
+        repaint();
+        if (viewport != null && viewPosition != null) {
+            JViewport targetViewport = viewport;
+            Point targetPosition = viewPosition;
+            SwingUtilities.invokeLater(() -> SwingUtilities.invokeLater(
+                    () -> targetViewport.setViewPosition(targetPosition)
+            ));
+        }
     }
 
     /**

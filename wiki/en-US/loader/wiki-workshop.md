@@ -108,6 +108,12 @@ Mods=MyJavaPluginMod;OtherMod
 
 The server name is read from `-servername`. If the argument is absent, Avrix uses `servertest`.
 
+On a dedicated server, the same `<servername>.ini` can list `WorkshopItems`. When one active mod ID has multiple
+active Workshop copies, Avrix keeps only copies whose Workshop item IDs match `WorkshopItems` if any match; if none
+match, selection falls back to `Mods`. The filter never removes local mods and is not applied on clients. Ignored
+Workshop copies are logged at `WARN`; remaining duplicate mod copies follow normal duplicate handling (`--strict`
+aborts).
+
 If no active mod list is found, Avrix does not load any `jarPlugins` archives. The manual `plugins/` directory is
 independent and is still scanned.
 
@@ -123,8 +129,10 @@ plugins/
 └── disabled.txt
 ```
 
-Both sources are merged, deduplicated by canonical path, and sorted by file name, ignoring case. `plugins/disabled.txt`
-can disable a plugin by its `id` or archive name, regardless of whether it came from `plugins/` or a mod.
+Both sources are merged, deduplicated by canonical path, and sorted by file name, ignoring case. Archives with equal
+names are ordered by canonical path regardless of source order; this does not change the manual-vs-mod priority
+below. `plugins/disabled.txt` can disable a plugin by its `id` or archive name, regardless of whether it came from
+`plugins/` or a mod.
 See the [quick start](../wiki-quick-start.md#-disabling-plugins) for the list format.
 
 During startup selection, if the same plugin ID exists in `plugins/` and in an active mod, the **mod archive wins**.
@@ -184,7 +192,8 @@ On servers, `prompt` falls back to `deny-new` if the chosen frontend cannot prom
 
 1. Avrix collects unknown SHA-256 hashes from active `jarPlugins` into one batch before loading.
 2. In Swing, check the allowed JARs. Unchecked means denied; **Apply** applies every row,
-   **Cancel** skips the whole batch. In the console, answer for each archive.
+   **Cancel** skips the whole batch. Select a row and press **Space** to toggle it or **Enter** to expand/collapse
+   its details. In the console, answer for each archive.
 3. **Remember for future launches** saves decisions; otherwise they apply only now.
 4. Approved plugins load in this launch. A new hash needs a new decision.
 
@@ -200,8 +209,17 @@ One approval file is created per installation, inside the game or dedicated-serv
 <game-root>/.avrix/plugin-approvals.txt
 ```
 
-Decisions match exact SHA-256 hashes. If the file cannot be written, a decision may remain session-only:
-check warnings and `.avrix` permissions. Stock Project Zomboid Lua file APIs cannot write here.
+Decisions match exact SHA-256 hashes. Saving waits up to about 5 seconds for the approval-store lock; if the lock
+times out or the file cannot be written, Avrix logs a warning and unsaved decisions remain in the current session
+only. They are not promised to persist after exit; check warnings and `.avrix` permissions. Stock Project Zomboid Lua
+file APIs cannot write here.
+
+Approval limits are metadata and protocol bounds, not loader limits. For one archive that needs a new decision, the
+approval entry allows at most `1024` active mixin declarations, at most `512` characters per declaration name, and at
+most `32768` characters total across declaration names plus one per declaration; larger entries are denied. The
+separate Swing protocol allows at most `4096` entries per request or response, at most `8 Mi` characters
+(`8 * 1024 * 1024`) for the whole request, at most `256 Ki` characters (`256 * 1024`) per line, and at most `1 Mi`
+characters (`1 * 1024 * 1024`) for the whole response.
 
 To ask again, delete `<game-root>/.avrix/plugin-approvals.txt` (or the corresponding line) and restart.
 

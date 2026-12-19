@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -15,6 +16,8 @@ import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Stores hash-bound approval decisions and merges unsaved changes with the latest on-disk snapshot.
@@ -25,7 +28,10 @@ import java.util.Map;
 final class ZomboidApprovalStore {
     private static final String VERSION_LINE = "VERSION\t3";
     private static final String APPROVALS_FILE_NAME = "plugin-approvals.txt";
-    private static final Object STORE_WRITE_LOCK = new Object();
+    private static final long WRITE_LOCK_TIMEOUT_MILLIS = 5_000L;
+    private static final long FILE_LOCK_INITIAL_BACKOFF_MILLIS = 10L;
+    private static final long FILE_LOCK_MAX_BACKOFF_MILLIS = 100L;
+    private static final ReentrantLock STORE_WRITE_LOCK = new ReentrantLock();
 
     private final Path approvalsFile;
     private final Logger logger;
@@ -43,10 +49,6 @@ final class ZomboidApprovalStore {
     StoredDecision get(String sha256) {
         ensureLoaded();
         return approvals.get(sha256);
-    }
-
-    boolean isAvailable() {
-        return storageAvailable;
     }
 
     void remember(StoredDecision decision) {
@@ -88,10 +90,14 @@ final class ZomboidApprovalStore {
     private boolean prepareStorage() {
         try {
             Files.createDirectories(approvalsFile.getParent());
+            storageAvailable = true;
             return true;
         } catch (IOException e) {
-            storageAvailable = false;
-            logger.warn("Failed to create plugin approval directory [{}]", approvalsFile.getParent(), e);
+            if (storageAvailable) {
+                logger.warn("Failed to create plugin approval directory [{}]; will retry on next flush",
+                        approvalsFile.getParent(), e);
+                storageAvailable = false;
+            }
             return false;
         }
     }
@@ -147,18 +153,29 @@ final class ZomboidApprovalStore {
     }
 
     private boolean saveApprovals() {
-        if (!storageAvailable) {
+        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WRITE_LOCK_TIMEOUT_MILLIS);
+        // File locks overlap rather than wait inside one JVM, so serialize local writers before locking on disk.
+        if (!acquireLocalWriteLock(deadlineNanos)) {
+            logger.warn(
+                    "Timed out waiting to save plugin approval store [{}]; decisions remain session-only",
+                    approvalsFile
+            );
             return false;
         }
-
-        // File locks overlap rather than wait inside one JVM, so serialize local writers before locking on disk.
-        synchronized (STORE_WRITE_LOCK) {
+        try {
             if (!prepareStorage()) {
                 return false;
             }
             Path lockFile = approvalsFile.resolveSibling("plugin-approvals.lock");
             try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-                    FileLock ignored = channel.lock()) {
+                    FileLock lock = acquireFileLock(channel, deadlineNanos)) {
+                if (lock == null) {
+                    logger.warn(
+                            "Timed out waiting for plugin approval store lock [{}]; decisions remain session-only",
+                            approvalsFile
+                    );
+                    return false;
+                }
                 Map<String, StoredDecision> merged = readApprovals();
                 merged.putAll(unsavedDecisions);
                 StringBuilder content = new StringBuilder(VERSION_LINE).append('\n');
@@ -188,6 +205,48 @@ final class ZomboidApprovalStore {
                 );
                 return false;
             }
+        } finally {
+            STORE_WRITE_LOCK.unlock();
+        }
+    }
+
+    private static boolean acquireLocalWriteLock(long deadlineNanos) {
+        try {
+            long remainingNanos = deadlineNanos - System.nanoTime();
+            if (remainingNanos <= 0L) {
+                return STORE_WRITE_LOCK.tryLock();
+            }
+            return STORE_WRITE_LOCK.tryLock(remainingNanos, TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private static FileLock acquireFileLock(FileChannel channel, long deadlineNanos) throws IOException {
+        long backoffMillis = FILE_LOCK_INITIAL_BACKOFF_MILLIS;
+        while (true) {
+            FileLock lock;
+            try {
+                lock = channel.tryLock();
+            } catch (OverlappingFileLockException e) {
+                lock = null;
+            }
+            if (lock != null) {
+                return lock;
+            }
+            long remainingNanos = deadlineNanos - System.nanoTime();
+            if (remainingNanos <= 0L) {
+                return null;
+            }
+            long backoffNanos = Math.min(TimeUnit.MILLISECONDS.toNanos(backoffMillis), remainingNanos);
+            try {
+                TimeUnit.NANOSECONDS.sleep(backoffNanos);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+            backoffMillis = Math.min(backoffMillis * 2L, FILE_LOCK_MAX_BACKOFF_MILLIS);
         }
     }
 

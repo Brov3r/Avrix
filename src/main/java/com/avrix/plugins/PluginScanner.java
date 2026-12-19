@@ -96,8 +96,12 @@ public final class PluginScanner {
             }
         }
 
-        return discovered.values().stream()
-                .sorted(Comparator.comparing(archive -> archive.file().getName().toLowerCase(Locale.ROOT)))
+        return discovered.entrySet().stream()
+                .sorted(Comparator
+                        .comparing((Map.Entry<String, PluginArchive> entry) ->
+                                entry.getValue().file().getName().toLowerCase(Locale.ROOT))
+                        .thenComparing(Map.Entry::getKey))
+                .map(Map.Entry::getValue)
                 .toList();
     }
 
