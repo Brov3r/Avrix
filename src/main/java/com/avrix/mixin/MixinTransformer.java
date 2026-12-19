@@ -127,9 +127,22 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
     }
 
     /**
+     * Checks whether the class is a registered mixin target, a target's nest host, or an accessor interface.
+     *
+     * @param className binary name of the class being defined
+     * @return {@code true} if Mixin may need to process this class
+     */
+    @Override
+    public boolean shouldTransform(String className) {
+        return className != null && (targetClasses.contains(className)
+                || nestHostTargets.contains(className)
+                || accessorMixins.contains(className));
+    }
+
+    /**
      * Transforms class bytecode using the active Mixin transformer.
      * <p>
-     * Classes that are neither targets nor registered accessor interfaces bypass the instance monitor.
+     * Classes excluded by {@link #shouldTransform(String)} bypass the instance monitor.
      * Eligible transformations remain serialized because Mixin keeps process-wide transformer state.
      * In strict mode, a required mixin validation failure swallowed by Mixin during the call is rethrown after
      * Mixin finishes cleanup, and the affected target refuses subsequent transformations.
@@ -141,10 +154,7 @@ public final class MixinTransformer implements ClassTransformer, MixinRegistrar 
      */
     @Override
     public byte[] transform(String className, byte[] originalBytes) {
-        if (className == null || originalBytes == null
-                || (!targetClasses.contains(className)
-                        && !nestHostTargets.contains(className)
-                        && !accessorMixins.contains(className))) {
+        if (originalBytes == null || !shouldTransform(className)) {
             return null;
         }
 

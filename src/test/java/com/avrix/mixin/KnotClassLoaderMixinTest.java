@@ -73,7 +73,10 @@ class KnotClassLoaderMixinTest {
         String targetClassName = TargetGameService.class.getName();
         String mixinClassName = TargetGameServiceMixin.class.getName();
 
+        assertThat(mixinTransformer.shouldTransform(targetClassName)).isFalse();
         mixinTransformer.addMixin(mixinClassName);
+        assertThat(mixinTransformer.shouldTransform(targetClassName)).isTrue();
+        assertThat(mixinTransformer.shouldTransform(PlainGameService.class.getName())).isFalse();
 
         Class<?> transformedClass = knotClassLoader.loadClass(targetClassName);
         assertThat(transformedClass.getClassLoader()).isSameAs(knotClassLoader);

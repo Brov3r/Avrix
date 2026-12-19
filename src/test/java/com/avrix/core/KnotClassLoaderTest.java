@@ -270,6 +270,46 @@ class KnotClassLoaderTest {
     }
 
     @Test
+    @DisplayName("Should invoke the transformer only for accepted binary names and isolate its edits")
+    void shouldFilterBeforeTransforming() throws IOException {
+        List<String> transformed = new ArrayList<>();
+        try (KnotClassLoader loader = new KnotClassLoader(new URL[0], PARENT)) {
+            loader.setClassTransformer(new ClassTransformer() {
+                /**
+                 * Selects the class that needs an edit.
+                 *
+                 * @param className binary name supplied by the loader
+                 * @return whether the class is the selected target
+                 */
+                @Override
+                public boolean shouldTransform(String className) {
+                    return "example.Target".equals(className);
+                }
+
+                /**
+                 * Records each invocation and edits the supplied array in place.
+                 *
+                 * @param className binary name passed to the transformer
+                 * @param originalBytes bytecode supplied for editing
+                 * @return the edited array
+                 */
+                @Override
+                public byte[] transform(String className, byte[] originalBytes) {
+                    transformed.add(className);
+                    originalBytes[0] = 2;
+                    return originalBytes;
+                }
+            });
+
+            byte[] original = {1};
+            assertThat(loader.transformClass("example.Unrelated", original)).isNull();
+            assertThat(loader.transformClass("example.Target", original)).containsExactly(2);
+            assertThat(transformed).containsExactly("example.Target");
+            assertThat(original).containsExactly(1);
+        }
+    }
+
+    @Test
     @DisplayName("Should discard edits when the configured transformer returns null")
     void shouldDiscardEditsWhenTransformerReturnsNull() throws Exception {
         Path classesDir = Files.createDirectories(tempDir.resolve("classes"));

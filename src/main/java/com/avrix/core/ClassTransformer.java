@@ -6,6 +6,18 @@ package com.avrix.core;
 public interface ClassTransformer {
 
     /**
+     * Checks whether a class may need transformation before the loader copies its bytecode.
+     * The default accepts every class. Implementations should return {@code true} when unsure
+     * and must not load the class being checked. This filter does not affect synthetic class generation.
+     *
+     * @param className binary name of the class being defined
+     * @return {@code false} to use the original bytes without calling {@link #transform(String, byte[])}
+     */
+    default boolean shouldTransform(String className) {
+        return true;
+    }
+
+    /**
      * Transforms the bytecode of a class.
      *
      * @param className    binary name of the class
