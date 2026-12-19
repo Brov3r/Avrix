@@ -10,7 +10,9 @@ import com.avrix.core.LoaderConfig;
 import com.avrix.core.Metadata;
 import com.avrix.core.MixinRegistrar;
 import com.avrix.provider.DefaultLoaderProvider;
+import com.avrix.utils.Constants;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,7 +28,15 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -56,6 +66,73 @@ class DefaultPluginManagerLifecycleRegressionTest {
     void clearProbe() {
         initializationProbe = data -> { };
         EVENTS.clear();
+    }
+
+    @Test
+    void shouldRejectAnEarlyEntrypointUntilAllBatchMixinsAreRegistered() throws Exception {
+        CountDownLatch registering = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        MixinRegistrar registrar = name -> {
+            registering.countDown();
+            try {
+                if (!release.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Registration timed out");
+                }
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(failure);
+            }
+            EVENTS.add("registered:" + name);
+        };
+        try (var state = new PluginManagerRegressionFixtures.Session(root, true,
+                new KnotClassLoader(new URL[0], getClass().getClassLoader()), registrar);
+             var executor = PluginManagerRegressionFixtures.executor(1)) {
+            Path alpha = reentrantJar(state.directory.resolve("alpha.jar"), "alpha");
+            Metadata meta = metadata("alpha", "1.0.0").entrypoint(ReentrantPlugin.class.getName()).build();
+            jar(state.directory.resolve("beta.jar"), "beta", "1.0.0", "mixins: [example.Beta]\n", Map.of());
+            Future<?> batch = executor.submit(state.manager::loadPlugins);
+            try {
+                assertThat(registering.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(alpha, null, null, meta)))
+                        .isInstanceOf(IllegalStateException.class).hasMessageContaining("batch preparation");
+                assertThat(EVENTS).isEmpty();
+            } finally {
+                release.countDown();
+            }
+            batch.get(10, TimeUnit.SECONDS);
+            assertThat(EVENTS).containsExactly("registered:example.Beta", "init:alpha");
+        }
+    }
+
+    @Test
+    void shouldRejectBatchWhileAnotherThreadStartsADirectPlugin() throws Exception {
+        try (var state = session(root, true); var executor = PluginManagerRegressionFixtures.executor(1)) {
+            Path archive = reentrantJar(root.resolve("direct.jar"), "direct");
+            Metadata meta = metadata("direct", "1.0.0").entrypoint(ReentrantPlugin.class.getName()).build();
+            initializationProbe = data -> {
+                Future<?> batch = executor.submit(state.manager::loadPlugins);
+                assertThatThrownBy(() -> batch.get(5, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+                        .cause().isInstanceOf(IllegalStateException.class).hasMessageContaining("already in progress");
+            };
+            state.manager.loadPlugin(new PluginData(archive, null, null, meta));
+            assertThat(EVENTS).containsExactly("init:direct");
+        }
+    }
+
+    @Test
+    void shouldRejectStrictDuplicatesEvenAfterDirectLoadAndAllowRetry() throws Exception {
+        try (var state = session(root, true)) {
+            Path first = jar(state.directory.resolve("first.jar"), "duplicate", "1.0.0", "", Map.of());
+            Path second = jar(state.directory.resolve("second.jar"), "duplicate", "1.0.0", "", Map.of());
+            state.manager.loadPlugin(new PluginData(first, null, null, metadata("duplicate", "1.0.0").build()));
+            assertThatThrownBy(state.manager::loadPlugins)
+                    .hasRootCauseMessage("Duplicate plugin identifier [duplicate]");
+            assertThat(state.manager.getLoadResults()).extracting(PluginLoadResult::status)
+                    .containsExactly(PluginLoadStatus.LOADED, PluginLoadStatus.FAILED);
+            Files.move(second, root.resolve("excluded.jar"));
+            state.manager.loadPlugins();
+            assertThat(state.manager.isLoaded("duplicate")).isTrue();
+        }
     }
 
     @Test
@@ -105,6 +182,197 @@ class DefaultPluginManagerLifecycleRegressionTest {
             assertThat(state.manager.getLoadResults())
                     .extracting(PluginLoadResult::status)
                     .containsExactly(PluginLoadStatus.SKIPPED, PluginLoadStatus.LOADED);
+        }
+    }
+
+    @Test
+    void shouldBreakCrossThreadLoadCycleAndFinishBothLoads() throws Exception {
+        try (var state = session(root, false)) {
+            Path archiveA = reentrantJar(state.directory.resolve("cycle-a.jar"), "cycle-a");
+            Path archiveB = reentrantJar(state.directory.resolve("cycle-b.jar"), "cycle-b");
+            Metadata metaA = metadata("cycle-a", "1.0.0").entrypoint(ReentrantPlugin.class.getName()).build();
+            Metadata metaB = metadata("cycle-b", "1.0.0").entrypoint(ReentrantPlugin.class.getName()).build();
+            PluginData containerA = new PluginData(archiveA, null, null, metaA);
+            PluginData containerB = new PluginData(archiveB, null, null, metaB);
+            CyclicBarrier barrier = new CyclicBarrier(2);
+            Set<String> firstInitializations = ConcurrentHashMap.newKeySet();
+            initializationProbe = data -> {
+                if (firstInitializations.add(data.id())) {
+                    try {
+                        barrier.await(10, TimeUnit.SECONDS);
+                    } catch (Exception exception) {
+                        throw new IllegalStateException("Barrier failed", exception);
+                    }
+                }
+                state.manager.loadPlugin(data.id().equals("cycle-a") ? containerB : containerA);
+            };
+
+            Throwable firstFailure;
+            Throwable secondFailure;
+            try (ExecutorService executor = PluginManagerRegressionFixtures.executor(2)) {
+                Future<?> first = executor.submit(() -> state.manager.loadPlugin(containerA));
+                Future<?> second = executor.submit(() -> state.manager.loadPlugin(containerB));
+                firstFailure = awaitFailure(first);
+                secondFailure = awaitFailure(second);
+            }
+
+            assertThat(firstFailure == null ^ secondFailure == null)
+                    .as("exactly one cross-thread load must fail to close the ownership cycle")
+                    .isTrue();
+            Throwable rootCause = firstFailure != null ? firstFailure : secondFailure;
+            while (rootCause.getCause() != null) {
+                rootCause = rootCause.getCause();
+            }
+            assertThat(rootCause)
+                    .hasMessageContaining("Deadlock detected")
+                    .hasMessageContaining("cycle-a")
+                    .hasMessageContaining("cycle-b");
+            String closingPluginId = firstFailure != null ? "cycle-b" : "cycle-a";
+            assertThat(state.manager.getLoadResults())
+                    .filteredOn(result -> result.pluginId().equals(closingPluginId)
+                            && result.status() == PluginLoadStatus.FAILED)
+                    .singleElement()
+                    .satisfies(result -> {
+                        assertThat(result.message()).contains("Deadlock detected", "cycle-a", "cycle-b");
+                        assertThat(result.errorCause()).isPresent();
+                    });
+            assertThat(state.manager.isLoaded("cycle-a")).isTrue();
+            assertThat(state.manager.isLoaded("cycle-b")).isTrue();
+        }
+    }
+
+    @Test
+    void shouldRejectSharedGameAndLoaderPluginIdBeforePublishingCoreMetadata() throws Exception {
+        Path directory = root.resolve("plugins");
+        Files.createDirectories(directory);
+        LoaderConfig config = LoaderConfig.defaults()
+                .withPluginsDirectory(directory)
+                .withEnvironment(Environment.BOTH);
+        try (var loader = new KnotClassLoader(new URL[0], getClass().getClassLoader())) {
+            DefaultPluginManager manager = new DefaultPluginManager(
+                    config,
+                    loader,
+                    new TestGameProvider() {
+                        /**
+                         * Returns the loader identifier to force a provider ID collision.
+                         *
+                         * @return shared loader identifier
+                         */
+                        @Override
+                        public String getId() {
+                            return Constants.LOADER_ID;
+                        }
+                    },
+                    new DefaultLoaderProvider(),
+                    name -> { },
+                    new PluginScanner(config),
+                    new PluginManifestParser()
+            );
+            try {
+                assertThatThrownBy(manager::init)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("GameProvider")
+                        .hasMessageContaining("LoaderProvider")
+                        .hasMessageContaining(Constants.LOADER_ID);
+                assertThat(manager.getPlugins()).isEmpty();
+            } finally {
+                manager.close();
+            }
+        }
+    }
+
+    @Test
+    void shouldAcceptPreviouslyAddedArchiveUrlWithUnnormalizedAlias() throws Exception {
+        try (var state = session(root, false)) {
+            Files.createDirectories(root.resolve("alias"));
+            Path archive = jar(root.resolve("library.jar"), "library", "1.0.0", "", Map.of());
+            URL aliasUrl = root.resolve("alias").resolve("..").resolve("library.jar").toUri().toURL();
+            assertThat(aliasUrl.toExternalForm()).contains("/../");
+            state.loader.addURL(aliasUrl, false);
+
+            state.manager.loadPlugin(new PluginData(archive, null, null, metadata("library", "1.0.0").build()));
+
+            assertThat(state.manager.isLoaded("library")).isTrue();
+            assertThat(state.manager.getLoadResults())
+                    .extracting(PluginLoadResult::status)
+                    .containsExactly(PluginLoadStatus.LOADED);
+        }
+    }
+
+    @Test
+    void shouldNotLoadPreviouslyAttachedLibraryAfterClassLoaderClose() throws Exception {
+        AtomicInteger validations = new AtomicInteger();
+        MixinRegistrar registrar = new MixinRegistrar() {
+            /**
+             * Accepts registrations after a successful fixture preflight.
+             *
+             * @param mixinClass declaration accepted by this fixture registrar
+             */
+            @Override
+            public void addMixin(String mixinClass) {
+            }
+
+            /**
+             * Rejects only the first preflight without poisoning mixin registration state.
+             *
+             * @param mixinClasses declarations from the library being prepared
+             * @throws IllegalArgumentException on the first validation attempt only
+             */
+            @Override
+            public void validateMixins(Collection<String> mixinClasses) {
+                if (validations.getAndIncrement() == 0) {
+                    throw new IllegalArgumentException("First preflight failed");
+                }
+            }
+        };
+        try (var state = new PluginManagerRegressionFixtures.Session(root, false,
+                new KnotClassLoader(new URL[0], getClass().getClassLoader()), registrar)) {
+            Path archive = jar(state.directory.resolve("library.jar"), "library", "1.0.0", "", Map.of());
+            Metadata declared = metadata("library", "1.0.0").mixins(List.of("example.Mixin")).build();
+            PluginData container = new PluginData(archive, null, null, declared);
+            assertThatThrownBy(() -> state.manager.loadPlugin(container))
+                    .hasRootCauseMessage("First preflight failed");
+            state.loader.close();
+
+            assertThatThrownBy(() -> state.manager.loadPlugin(container))
+                    .hasMessageContaining("Failed to load plugin: library")
+                    .rootCause().hasMessageContaining("not active")
+                    .hasMessageContaining("restart required");
+            assertThat(state.manager.isLoaded("library")).isFalse();
+            assertThat(state.manager.getLoadResults())
+                    .extracting(PluginLoadResult::status)
+                    .containsExactly(PluginLoadStatus.FAILED, PluginLoadStatus.FAILED);
+        }
+    }
+
+    @Test
+    void shouldRetrySymlinkedArchiveByRealPathAfterRecoverableEntrypointFailure() throws Exception {
+        try (var state = session(root, false)) {
+            Path realArchive = reentrantJar(state.directory.resolve("retry.jar"), "retry");
+            Path link = root.resolve("retry-link.jar");
+            try {
+                Files.createSymbolicLink(link, realArchive);
+            } catch (IOException | UnsupportedOperationException | SecurityException exception) {
+                Assumptions.assumeTrue(false, "Symbolic links unavailable: " + exception.getMessage());
+                return;
+            }
+            AtomicInteger attempts = new AtomicInteger();
+            initializationProbe = data -> {
+                if (attempts.getAndIncrement() == 0) {
+                    throw new IllegalStateException("First initialization failed");
+                }
+            };
+            Metadata declared = new PluginManifestParser().fromJarFile(realArchive, Constants.METADATA_NAME);
+
+            assertThatThrownBy(() -> state.manager.loadPlugin(new PluginData(link, null, null, declared)))
+                    .hasRootCauseMessage("First initialization failed");
+
+            state.manager.loadPlugins();
+
+            assertThat(state.manager.isLoaded("retry")).isTrue();
+            assertThat(state.manager.getLoadResults())
+                    .extracting(PluginLoadResult::status)
+                    .containsExactly(PluginLoadStatus.LOADED);
         }
     }
 
@@ -311,6 +579,15 @@ class DefaultPluginManagerLifecycleRegressionTest {
             logger.setLevel(previousLevel);
             logger.detachAppender(appender);
             appender.stop();
+        }
+    }
+
+    private static Throwable awaitFailure(Future<?> future) throws Exception {
+        try {
+            future.get(10, TimeUnit.SECONDS);
+            return null;
+        } catch (ExecutionException exception) {
+            return exception.getCause();
         }
     }
 

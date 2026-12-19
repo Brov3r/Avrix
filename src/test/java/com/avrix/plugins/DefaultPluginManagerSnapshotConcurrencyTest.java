@@ -110,7 +110,7 @@ class DefaultPluginManagerSnapshotConcurrencyTest {
     }
 
     @Test
-    void shouldResetBatchReportWithoutChangingSnapshotsOrBlockingConcurrentDirectResults() throws Exception {
+    void shouldKeepSnapshotsStableAndRejectDirectLoadsDuringBatchApproval() throws Exception {
         CountDownLatch approvalEntered = new CountDownLatch(1);
         CountDownLatch releaseApproval = new CountDownLatch(1);
         PluginApprovalGate gate = (archive, metadata) -> {
@@ -143,13 +143,18 @@ class DefaultPluginManagerSnapshotConcurrencyTest {
                 List<PluginLoadResult> empty = executor.submit(manager::getLoadResults).get(5, TimeUnit.SECONDS);
                 assertThat(empty).isEmpty();
                 Path during = jar(root.resolve("during.jar"), "during", "1.0.0", "", Map.of());
-                executor.submit(() -> manager.loadPlugin(new PluginData(during, null, null,
-                        metadata("during", "1.0.0").build()))).get(5, TimeUnit.SECONDS);
+                PluginData direct = new PluginData(during, null, null, metadata("during", "1.0.0").build());
+                Future<?> attempt = executor.submit(() -> manager.loadPlugin(direct));
+                assertThatThrownBy(() -> attempt.get(5, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+                        .cause().isInstanceOf(IllegalStateException.class).hasMessageContaining("batch preparation");
                 List<PluginLoadResult> concurrent = manager.getLoadResults();
                 assertThat(concurrent).extracting(PluginLoadResult::pluginId).containsExactly("during");
+                assertThat(concurrent.getFirst().status()).isEqualTo(PluginLoadStatus.FAILED);
 
                 releaseApproval.countDown();
                 batch.get(10, TimeUnit.SECONDS);
+                manager.loadPlugin(direct);
+                assertThat(manager.isLoaded("during")).isTrue();
 
                 assertThat(previous).extracting(PluginLoadResult::pluginId).containsExactly("before");
                 assertThat(empty).isEmpty();

@@ -113,7 +113,18 @@ final class PluginManagerRegressionFixtures {
     }
 
     static void awaitBlockedOn(Future<?> pending, Thread contender, Thread owner) {
-        awaitCompletionOrBlockedOn(pending, contender, owner);
+        var threads = ManagementFactory.getThreadMXBean();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!pending.isDone()) {
+            ThreadInfo info = threads.getThreadInfo(contender.threadId(), 32);
+            if (info != null && (isBlockedOnOwner(info, owner) || isWaitingInOwnershipAcquire(info))) {
+                break;
+            }
+            if (System.nanoTime() >= deadline) {
+                throw new AssertionError("Contender did not block on the suspended owner");
+            }
+            Thread.onSpinWait();
+        }
         assertThat(pending.isDone()).as("contender must wait for the suspended owner").isFalse();
     }
 
@@ -122,8 +133,7 @@ final class PluginManagerRegressionFixtures {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (!pending.isDone()) {
             ThreadInfo info = threads.getThreadInfo(contender.threadId());
-            if (info != null && info.getThreadState() == Thread.State.BLOCKED
-                    && info.getLockOwnerId() == owner.threadId()) {
+            if (info != null && isBlockedOnOwner(info, owner)) {
                 return;
             }
             if (System.nanoTime() >= deadline) {
@@ -131,6 +141,24 @@ final class PluginManagerRegressionFixtures {
             }
             Thread.onSpinWait();
         }
+    }
+
+    private static boolean isBlockedOnOwner(ThreadInfo info, Thread owner) {
+        return info.getThreadState() == Thread.State.BLOCKED
+                && info.getLockOwnerId() == owner.threadId();
+    }
+
+    private static boolean isWaitingInOwnershipAcquire(ThreadInfo info) {
+        if (info.getThreadState() != Thread.State.WAITING) {
+            return false;
+        }
+        for (StackTraceElement element : info.getStackTrace()) {
+            if ("acquirePluginOwnership".equals(element.getMethodName())
+                    && DefaultPluginManager.class.getName().equals(element.getClassName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static ExecutorService executor(int threads) {

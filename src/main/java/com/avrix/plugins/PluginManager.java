@@ -21,6 +21,8 @@ public interface PluginManager {
 
     /**
      * Discovers and loads all available plugins.
+     *
+     * @throws IllegalStateException if another batch or a direct load on another thread prevents preparation
      */
     void loadPlugins();
 
@@ -30,6 +32,7 @@ public interface PluginManager {
      * This method bypasses discovery-time approval. Callers are responsible for passing only trusted containers.
      *
      * @param container the plugin data container
+     * @throws IllegalStateException if a batch is still preparing its classpath and mixins
      */
     void loadPlugin(PluginData container);
 

@@ -174,7 +174,7 @@ class DefaultPluginManagerRuntimeRegistryTest {
     }
 
     @Test
-    void shouldRecheckRuntimeVersionWhenDirectLoadCompletesAfterResolution() throws Exception {
+    void shouldRejectDirectVersionReplacementDuringResolution() throws Exception {
         Path directory = root.resolve("plugins");
         Path old = jar(root.resolve("old.jar"), "base", "1.0.0", "", Map.of());
         jar(directory.resolve("base.jar"), "base", "2.0.0", "", Map.of());
@@ -185,17 +185,18 @@ class DefaultPluginManagerRuntimeRegistryTest {
             DefaultPluginManager manager = new DefaultPluginManager(config, loader, new TestGameProvider(),
                     new DefaultLoaderProvider(), name -> {}, new PluginScanner(config), new PluginManifestParser()) {
                 /**
-                 * Publishes an authoritative direct load after the candidate graph was checked.
+                 * Attempts to replace a resolved dependency before the batch can attach its archives.
                  *
                  * @param candidates approved descriptors for this discovery run
-                 * @return the order computed before the direct load became active
+                 * @return the original order after the conflicting request is rejected
                  * @throws IllegalStateException if the candidate graph cannot be resolved
-                 * @throws RuntimeException if the fixture direct load fails
                  */
                 @Override
                 public List<Metadata> resolvePluginLoadOrder(List<Metadata> candidates) {
                     List<Metadata> sorted = super.resolvePluginLoadOrder(candidates);
-                    loadPlugin(new PluginData(old, null, null, metadata("base", "1.0.0").build()));
+                    PluginData stale = new PluginData(old, null, null, metadata("base", "1.0.0").build());
+                    assertThatThrownBy(() -> loadPlugin(stale))
+                            .isInstanceOf(IllegalStateException.class).hasMessageContaining("batch preparation");
                     return sorted;
                 }
             };
@@ -203,10 +204,9 @@ class DefaultPluginManagerRuntimeRegistryTest {
             try {
                 manager.loadPlugins();
 
-                assertThat(manager.isLoaded("base", "1.0.0")).isTrue();
-                assertThat(manager.isLoaded("child")).isFalse();
-                assertThat(manager.findLoadResult("child").orElseThrow().status()).isEqualTo(PluginLoadStatus.FAILED);
-                assertThat(loader.getURLs()).doesNotContain(child.toUri().toURL());
+                assertThat(manager.isLoaded("base", "2.0.0")).isTrue();
+                assertThat(manager.isLoaded("child")).isTrue();
+                assertThat(loader.getURLs()).contains(child.toUri().toURL()).doesNotContain(old.toUri().toURL());
             } finally {
                 manager.close();
             }

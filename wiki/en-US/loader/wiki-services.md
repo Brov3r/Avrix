@@ -25,6 +25,10 @@ These services are loader-owned. Never unregister or replace them. All four are 
 `onInitialize` callbacks run. The loader removes its own service registrations when the runtime closes; plugin-owned
 services should be unregistered by their plugins in `onShutdown`. A plugin that consumes a service registered by another
 plugin should declare a dependency or a `loadAfter` entry so the provider plugin is initialized first.
+`GameProvider` and `LoaderProvider` metadata must use distinct plugin IDs, and neither may use the reserved `java`
+ID; initialization fails otherwise.
+
+`KnotClassLoader.hasActiveURL(URL)` checks whether the same normalized URI is registered while the loader is open; after close it returns `false` even if the address remains in `getURLs()`. It does not check file existence, contents, or accessibility of individual classes.
 
 ---
 
@@ -181,6 +185,7 @@ Detection runs while plugin archives are attached. Avrix keeps first-wins classp
 archive wins, and later copies are never merged. `pluginIds` is in discovery order. Classes delegated to the parent class
 loader (`java.*`, `org.slf4j.*`, `com.avrix.*`, ASM/Mixin, and other loader libraries) are excluded, as are
 infrastructure entries such as `module-info.class` and `META-INF/*`.
+For multi-release archives, the report uses the logical class names visible to the running JVM.
 
 The report is diagnostic only: conflicts do not fail loading. The loader writes a bounded `WARN` summary with the first
 10 entries plus the remaining count. Repeated `loadPlugins()` calls retain providers already attached to the classpath;
@@ -195,9 +200,14 @@ against versions actually running, not replacement JARs on disk. A later batch c
 or transform target classes already loaded. Avoid replacing archives while the JVM is running.
 
 Direct `loadPlugin(...)` bypasses discovery-time approval: pass only trusted containers.
-A reentrant `loadPlugin(...)` call for the same ID during startup records `SKIPPED`; the outer attempt completes
-with its own result. If mixin registration fails partway through, some mixins may already be registered and a
-restart is required before retrying. A preflight validation error before registration allows a retry. If a scan finds
-another version of an already directly loaded ID, the active version stays loaded: `getLoadResults()` contains a
-separate `SKIPPED` entry with both versions and a final `LOADED` entry for the active version, and dependencies are
-checked against the active version.
+During batch discovery, approval, attachment and mixin registration, competing direct loads throw
+`IllegalStateException`. Retry after registration. A direct load on another thread also prevents starting a batch.
+Strict mode rejects duplicate candidates of the same trust level even for an already active ID.
+A regular `loadPlugin(...)` call for an ID whose lifecycle is owned by another thread waits for that owner. A
+reentrant call for the same ID from the owning thread records `SKIPPED`, and the outer attempt completes with its own
+result. For nested loads across threads, a call that would close an ownership wait cycle fails with
+`IllegalStateException` instead of deadlocking. If mixin registration fails partway through, some mixins may already
+be registered and a restart is required before retrying. A preflight validation error before registration allows a
+retry. If a scan finds another version of an already directly loaded ID, the active version stays loaded:
+`getLoadResults()` contains a separate `SKIPPED` entry with both versions and a final `LOADED` entry for the active
+version, and dependencies are checked against the active version.
