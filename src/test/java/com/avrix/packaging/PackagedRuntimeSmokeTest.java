@@ -14,6 +14,8 @@ import com.avrix.provider.zomboid.approval.ZomboidSwingApprovalMain;
 import com.avrix.utils.Constants;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import test.loader.CaptureGameProvider;
@@ -139,6 +141,92 @@ public class PackagedRuntimeSmokeTest {
         assertThat(Files.readString(redirectOutput)).contains(CapturePlugin.MARKER);
     }
 
+    @ParameterizedTest
+    @CsvSource({"client, true", "server, true", "client, false"})
+    void shouldRespectRedirectionWhenGameBootstrapResetsStreams(String environment, boolean redirect) throws Exception {
+        boolean server = environment.equals("server");
+        String entrypoint = server ? "zombie.network.GameServer" : "zombie.gameStates.MainScreenState";
+        Path classes = compileFixture(Map.of("zombie.Bootstrap", """
+                package zombie;
+
+                import java.io.FileDescriptor;
+                import java.io.FileOutputStream;
+                import java.io.PrintStream;
+                import java.nio.charset.StandardCharsets;
+
+                public class Bootstrap {
+                    public static void bootstrap() {
+                        if (started) {
+                            return;
+                        }
+                        started = true;
+                        var charset = StandardCharsets.UTF_8;
+                        System.setOut(new PrintStream(new FileOutputStream(FileDescriptor.out), true, charset));
+                        System.setErr(new PrintStream(new FileOutputStream(FileDescriptor.err), true, charset));
+                    }
+
+                    public static boolean started;
+                }
+                """, entrypoint, """
+                package %s;
+
+                import java.io.PrintStream;
+                import zombie.Bootstrap;
+
+                public class %s {
+                    public static void main(String[] args) {
+                        boolean redirect = %b;
+                        if (Bootstrap.started != redirect) {
+                            throw new AssertionError("Unexpected bootstrap timing");
+                        }
+                        PrintStream out = System.out;
+                        PrintStream err = System.err;
+                        Bootstrap.bootstrap();
+                        if (!Bootstrap.started || (out == System.out) != redirect || (err == System.err) != redirect) {
+                            throw new AssertionError("Unexpected bootstrap stream ownership");
+                        }
+                        System.setOut(new PrintStream(System.out, true));
+                        System.out.println("LOG  : General      f:0> ===== System specs =====");
+                        System.err.println("ERROR: General      f:0> fixture error");
+                    }
+                }
+                """.formatted(entrypoint.substring(0, entrypoint.lastIndexOf('.')),
+                entrypoint.substring(entrypoint.lastIndexOf('.') + 1), redirect)));
+        Path root = server ? Files.createDirectory(directory.resolve("java")) : directory;
+        try (var jar = new JarOutputStream(Files.newOutputStream(root.resolve("projectzomboid.jar")))) {
+            for (String name : List.of("zombie.Bootstrap", entrypoint)) {
+                String resource = name.replace('.', '/') + ".class";
+                writeEntry(jar, resource, Files.readAllBytes(classes.resolve(resource)));
+            }
+        }
+        List<String> arguments = new ArrayList<>(List.of("-Davrix.game.dir=" + directory,
+                "-Davrix.cachedir=" + directory.resolve("cache"), "-Davrix.environment=" + environment,
+                "-jar", loaderJar().toString()));
+        if (!redirect) {
+            arguments.add("--no-redirect-log");
+        }
+        if (server) {
+            arguments.add("--strict");
+        }
+        Result result = run(arguments, "");
+        assertThat(result.exitCode()).withFailMessage(result.stdout() + result.stderr()).isZero();
+        try (var logs = Files.list(directory.resolve("logs"))) {
+            Path file = logs.filter(path -> path.toString().endsWith(".log")).findFirst().orElseThrow();
+            String log = Files.readString(file);
+            if (redirect) {
+                String info = "INFO  > ===== System specs =====";
+                String error = "ERROR > fixture error";
+                assertThat(result.stdout()).containsOnlyOnce(info).doesNotContain("LOG  : General");
+                assertThat(result.stderr()).containsOnlyOnce(error).doesNotContain("ERROR: General");
+                assertThat(log).containsOnlyOnce(info).containsOnlyOnce(error);
+            } else {
+                assertThat(result.stdout()).contains("LOG  : General      f:0> ===== System specs =====");
+                assertThat(result.stderr()).contains("ERROR: General      f:0> fixture error");
+                assertThat(log).doesNotContain("System specs", "fixture error");
+            }
+        }
+    }
+
     /**
      * Verifies the real approval subprocess entrypoint using only the shaded JAR in headless mode.
      *
@@ -164,8 +252,6 @@ public class PackagedRuntimeSmokeTest {
     }
 
     private Path compileMixinFixture() throws IOException {
-        Path sourceRoot = Files.createDirectories(directory.resolve("sources"));
-        Path classes = Files.createDirectories(directory.resolve("classes"));
         Map<String, String> sources = Map.of(TARGET_CLASS, """
                 package packaged.smoke.target;
 
@@ -199,6 +285,12 @@ public class PackagedRuntimeSmokeTest {
                     }
                 }
                 """);
+        return compileFixture(sources);
+    }
+
+    private Path compileFixture(Map<String, String> sources) throws IOException {
+        Path sourceRoot = Files.createDirectories(directory.resolve("sources"));
+        Path classes = Files.createDirectories(directory.resolve("classes"));
         List<Path> files = new ArrayList<>();
         for (var entry : sources.entrySet()) {
             Path file = sourceRoot.resolve(entry.getKey().replace('.', File.separatorChar) + ".java");

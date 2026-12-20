@@ -202,15 +202,18 @@ public class ZomboidGameProvider implements GameProvider {
     /**
      * Launches Project Zomboid by resolving and executing the static entrypoint method
      * via {@link MethodHandle} invocations within the context of {@link KnotClassLoader}.
+     * With redirection enabled, runs the optional one-time game bootstrap before the entrypoint
+     * so the game's logging wrappers capture the redirected streams.
      *
      * @param args arguments passed to the game, or {@code null} for an empty argument list
      * @throws IllegalStateException if initialization is incomplete, the working directory is invalid,
-     *                               or entrypoint resolution or execution fails
+     *                               or game bootstrap, entrypoint resolution or execution fails
      */
     @Override
     public void launch(String[] args) {
         String entrypointClassName;
         MethodHandle mainMethodHandle;
+        boolean redirectStreams;
         String[] gameArgs;
         KnotClassLoader launchClassLoader;
 
@@ -227,6 +230,7 @@ public class ZomboidGameProvider implements GameProvider {
             gameArgs = this.launchArgs.clone();
             entrypointClassName = getEntrypoint();
             launchClassLoader = classLoader;
+            redirectStreams = streams.isRedirecting();
 
             try {
                 // Initialization must happen on invokeExact outside this monitor: a static initializer may call back
@@ -266,6 +270,9 @@ public class ZomboidGameProvider implements GameProvider {
             LOGGER.info("Launching {} (env={}, version={}) via [{}]",
                     getName(), getEnvironment(), getNormalizedVersion(), entrypointClassName);
 
+            if (redirectStreams) {
+                bootstrapWithRedirectedStreams(launchClassLoader);
+            }
             mainMethodHandle.invokeExact(gameArgs);
 
         } catch (Throwable throwable) {
@@ -275,6 +282,25 @@ public class ZomboidGameProvider implements GameProvider {
         } finally {
             if (currentThread.getContextClassLoader() == launchClassLoader) {
                 currentThread.setContextClassLoader(previousContextLoader);
+            }
+        }
+    }
+
+    private void bootstrapWithRedirectedStreams(KnotClassLoader loader) throws Throwable {
+        if (loader.findResource("zombie/Bootstrap.class") == null) {
+            return;
+        }
+
+        // Both entrypoints call this idempotent method before wrapping the console for console.txt.
+        // Run it outside the provider monitor because game initialization may call back into Avrix.
+        Class<?> bootstrap = Class.forName("zombie.Bootstrap", false, loader);
+        MethodHandle initialize = MethodHandles.lookup().findStatic(
+                bootstrap, "bootstrap", MethodType.methodType(void.class));
+        try {
+            initialize.invokeExact();
+        } finally {
+            synchronized (this) {
+                streams.reapply();
             }
         }
     }

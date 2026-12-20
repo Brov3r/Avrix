@@ -24,6 +24,18 @@ final class ZomboidStreamRedirector implements AutoCloseable {
         this.logger = logger;
     }
 
+    boolean isRedirecting() {
+        return redirectedOut != null;
+    }
+
+    /** Reinstalls the existing streams after game bootstrap without losing the original console or buffered text. */
+    void reapply() {
+        if (isRedirecting()) {
+            System.setOut(redirectedOut);
+            System.setErr(redirectedErr);
+        }
+    }
+
     /**
      * Captures the current streams and redirects game output until {@link #close()}.
      * Repeated calls leave an active redirection in place.
